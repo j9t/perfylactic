@@ -94,6 +94,11 @@ function resolveOptions(options = {}) {
   return settings;
 }
 
+// Checks may throw anything, `null` included
+function messageOf(err) {
+  return err instanceof Error ? err.message : String(err);
+}
+
 function sumBytes(resources, key) {
   return resources.reduce((total, resource) => total + (resource.bytes?.[key] ?? 0), 0);
 }
@@ -277,21 +282,23 @@ export async function analyze(url, options = {}) {
     }
   }
 
-  // References that end up at the same URL are one download, kept as the
-  // page, the reference to that URL, or else the first; the others stay only
-  // for their redirects
+  // Requests that succeed at the same URL are one download, kept as the page,
+  // the reference to that URL, or else the first; the others stay only for
+  // their redirects. Failed requests stay as they are.
   function mergeRedirects(page) {
-    const kept = new Map([[page.urlFinal, page]]);
+    const kept = new Map(page.error ? [] : [[page.urlFinal, page]]);
     for (const resource of resources) {
-      if (resource.inline || kept.has(resource.urlFinal)) continue;
+      if (resource.inline || resource.error || kept.has(resource.urlFinal)) continue;
       const direct = byURL.get(resource.urlFinal);
-      kept.set(resource.urlFinal, direct?.urlFinal === resource.urlFinal ? direct : resource);
+      kept.set(resource.urlFinal, direct?.urlFinal === resource.urlFinal && !direct.error ? direct : resource);
     }
     for (const resource of resources) {
       const keeper = kept.get(resource.urlFinal);
-      if (resource.inline || resource === keeper) continue;
+      if (resource.inline || resource.error || resource === keeper) continue;
       keeper.referrers.push(...resource.referrers);
-      for (const key of ['status', 'format', 'mimeType', 'httpVersion', 'encoding', 'headers', 'duration', 'bytes', 'error']) delete resource[key];
+      // Findings for the download count as first-party if any request for it does
+      keeper.firstParty ||= resource.firstParty;
+      for (const key of ['status', 'format', 'mimeType', 'httpVersion', 'encoding', 'headers', 'duration', 'bytes']) delete resource[key];
       bodies.delete(resource);
       texts.delete(resource);
       resource.sameAs = keeper.url;
@@ -413,13 +420,13 @@ export async function analyze(url, options = {}) {
               if (result.status === 'rejected') throw result.reason;
               record(check, result.value, resources[index]);
             } catch (err) {
-              checkErrors.push({ check: check.id, url: resources[index].url, message: err.message });
+              checkErrors.push({ check: check.id, url: resources[index].url, message: messageOf(err) });
             }
           });
         }
         if (check.page) record(check, await check.page(context));
       } catch (err) {
-        checkErrors.push({ check: check.id, message: err.message });
+        checkErrors.push({ check: check.id, message: messageOf(err) });
       }
     }
 

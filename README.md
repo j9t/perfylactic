@@ -95,7 +95,7 @@ npm i -D playwright-core
 npx perfylactic --browser example.com
 ```
 
-With `--browser` (or `browser: true` in the API and the config file), Perfylactic loads the page in headless Chrome and records the GET requests it makes until the network goes quiet. It then fetches and measures those resources as without the browser, so figures mean the same in both modes. Compared to reading the code, this…
+With `--browser` (or `browser: true` in the API and the config file), Perfylactic loads the page in headless Chrome and records the GET requests it makes until the network goes quiet. It then fetches and measures those resources as without the browser, so figures mean the same in both modes. If the network doesn’t go quiet within the timeout, only the requests made by then are included. Compared to reading the code, this…
 
 * …includes what scripts load (client-side rendered content, embeds, dynamic imports);
 * …includes only the CSS images and fonts the page uses (rather than every `url()` and `unicode-range` subset);
@@ -178,7 +178,7 @@ console.log(report.summary.potential, report.findings);
                       // `firstParty`, `thirdParty`, `conditional`, `kinds`, and finding counts
   findings,           // [{ check, severity, url, label, firstParty, message, savings, details }, …]
   resources,          // every resource with its headers and `bytes`, inline code included;
-                      // one redirecting to another names it as `sameAs`, without figures of its own
+                      // one ending up at the same URL as another names that one as `sameAs`
   skipped,            // [{ url, reason, firstParty, referrers }, …]
   checkErrors         // present if a check threw: [{ check, url, message }, …], `url` for resource checks
 }

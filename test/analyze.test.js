@@ -254,6 +254,20 @@ describe('`analyze()` options', () => {
     assert.deepStrictEqual(report.findings.map(finding => [finding.message, finding.firstParty]), [['Elsewhere', false], ['Here', true]]);
   });
 
+  test('Reports checks that throw something other than an error', async () => {
+    const checks = [
+      { id: 'null', resource: resource => { if (resource.url.endsWith('/b.js')) throw null; } },
+      { id: 'undefined', page: () => { throw undefined; } },
+      { id: 'after', page: () => ({ message: 'Still runs' }) },
+    ];
+    const report = await analyze(`${server.origin}/`, { checks, only: ['null', 'undefined', 'after'] });
+    assert.deepStrictEqual(report.checkErrors, [
+      { check: 'null', url: `${server.origin}/b.js`, message: 'null' },
+      { check: 'undefined', message: 'undefined' },
+    ]);
+    assert.deepStrictEqual(report.findings.map(finding => finding.message), ['Still runs']);
+  });
+
   test('Keeps a check’s findings for other resources when it fails on one', async () => {
     const check = {
       id: 'picky',
@@ -364,6 +378,35 @@ describe('`analyze()` options', () => {
     assert.strictEqual(report.findings.filter(finding => finding.check === 'duplicates').length, 0);
     assert.strictEqual(report.summary.kinds.image.resources, 1);
     assert.strictEqual(report.summary.kinds.image.transfer, 3000);
+  });
+
+  test('Reports a failed request even when another one for the same URL succeeds', async () => {
+    let count = 0;
+    Object.assign(routes, {
+      '/flaky': { body: '<link rel=icon href="data:,"><img src=/flaky.png alt=""><img src=/to-flaky.png alt="">', type: 'text/html' },
+      '/to-flaky.png': { status: 301, headers: { location: '/flaky.png' } },
+    });
+    // The second request fails, typically the one through the redirect
+    Object.defineProperty(routes, '/flaky.png', {
+      configurable: true,
+      get: () => (++count === 2 ? { status: 500, body: 'Oops' } : { body: Buffer.alloc(3000, 1), type: 'image/png' }),
+    });
+    const report = await analyze(`${server.origin}/flaky`, { only: ['requests'] });
+    assert.strictEqual(report.summary.failed, 1);
+    assert.strictEqual(report.findings.filter(finding => finding.severity === 'error').length, 1);
+    assert.ok(report.resources.every(resource => !resource.sameAs));
+  });
+
+  test('Keeps the findings of a first-party reference first-party when it ends up at a third-party URL', async () => {
+    Object.assign(routes, {
+      '/to-other': { body: `<link rel=icon href="data:,"><link rel=stylesheet href=/to-other.css><link rel=stylesheet href=${server.originOther}/other.css>`, type: 'text/html' },
+      '/to-other.css': { status: 301, headers: { location: `${server.originOther}/other.css` } },
+      '/other.css': { body: cssVerbose(), type: 'text/css' },
+    });
+    const report = await analyze(`${server.origin}/to-other`, { only: ['compression'] });
+    const [finding] = report.findings;
+    assert.strictEqual(finding.url, `${server.originOther}/other.css`);
+    assert.strictEqual(finding.firstParty, true);
   });
 
   test('Fetches `/favicon.ico` for a page that names no icon, as browsers do', async () => {

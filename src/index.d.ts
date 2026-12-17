@@ -44,7 +44,7 @@ export interface Resource {
   label?: string;
   bytes?: ResourceBytes;
   error?: string;
-  /** The resource this one redirects to, fetched under that URL; only `requests` reports on this one */
+  /** The resource kept for the same URL after redirects, which carries the figures; only `requests` reports on this one */
   sameAs?: string;
 }
 
