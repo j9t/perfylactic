@@ -1,0 +1,44 @@
+// Source maps: embedded ones weigh on every visitor, referenced ones are
+// only loaded by developer tools (but expose the original source)
+
+import { formatBytes } from '../lib/format.js';
+import { resolveURL } from '../lib/urls.js';
+
+const RE_SOURCE_MAP = /[#@]\s*sourceMappingURL\s*=\s*([^\s*'"]+)/g;
+
+export default {
+  id: 'source-maps',
+  description: 'No source maps are embedded, and referenced ones load',
+  async resource(resource, context) {
+    if (resource.error || !['css', 'js'].includes(resource.kind)) return;
+    const text = context.text(resource) ?? '';
+    const comment = [...text.matchAll(RE_SOURCE_MAP)].pop();
+    const reference = resource.headers?.sourcemap ?? resource.headers?.['x-sourcemap'] ?? comment?.[1];
+    if (!reference) return;
+
+    if (/^data:/i.test(reference)) {
+      const size = Buffer.byteLength(comment[0]);
+      return {
+        severity: 'warning',
+        message: `Embeds its source map (${formatBytes(size)} raw), which every visitor downloads; reference a separate file instead`,
+        savings: resource.inline ? 0 : size,
+      };
+    }
+
+    const url = resolveURL(reference, resource.urlFinal ?? resource.url);
+    if (!url) return;
+    const result = await context.fetch(url);
+    if (result.error || result.status >= 400) {
+      return {
+        severity: 'notice',
+        message: `References a source map that doesn’t load (${result.error ?? `HTTP ${result.status}`}): ${url}`,
+        details: { sourceMap: url },
+      };
+    }
+    return {
+      severity: 'notice',
+      message: `Source map is public (${formatBytes(result.body.length)}); only developer tools load it, but it exposes the original source: ${url}`,
+      details: { sourceMap: url },
+    };
+  },
+};

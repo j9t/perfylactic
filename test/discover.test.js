@@ -1,0 +1,165 @@
+import { describe, test } from 'node:test';
+import assert from 'node:assert';
+import { discoverCSS } from '../src/lib/discover-css.js';
+import { discoverHTML } from '../src/lib/discover-html.js';
+import { discoverModuleImports, resolveSpecifier } from '../src/lib/discover-js.js';
+import { parseSrcset } from '../src/lib/urls.js';
+
+const urls = references => references.map(reference => reference.url);
+
+describe('`discoverHTML()`', () => {
+  test('Finds style sheets, scripts, preloads, icons, and images', () => {
+    const { references } = discoverHTML(`<!DOCTYPE html>
+<link rel=stylesheet href=a.css>
+<link rel="preload" href="font.woff2" as="font" crossorigin>
+<link rel=modulepreload href=m.js>
+<link rel="shortcut icon" href=favicon.ico>
+<link rel=preconnect href=https://cdn.example>
+<script src=app.js defer></script>
+<script type=module src=mod.js></script>
+<img src=photo.jpg alt="">
+<video poster=poster.jpg src=movie.mp4></video>`);
+
+    assert.deepStrictEqual(references.map(({ url, hint }) => [url, hint]), [
+      ['a.css', 'css'],
+      ['font.woff2', 'font'],
+      ['m.js', 'js'],
+      ['favicon.ico', 'image'],
+      ['app.js', 'js'],
+      ['mod.js', 'js'],
+      ['photo.jpg', 'image'],
+      ['poster.jpg', 'image'],
+      ['movie.mp4', 'media'],
+    ]);
+    assert.ok(references.find(reference => reference.url === 'mod.js').module);
+  });
+
+  test('Returns the first `base` element’s URL', () => {
+    assert.strictEqual(discoverHTML('<base href="/static/"><base href="/other/">').base, '/static/');
+  });
+
+  test('Ignores template contents', () => {
+    const { references, inline } = discoverHTML('<template><img src=hidden.png><style>.a{}</style></template><img src=shown.png>');
+    assert.deepStrictEqual(urls(references), ['shown.png']);
+    assert.strictEqual(inline.length, 0);
+  });
+
+  test('Marks all but the fallback image candidate as alternatives', () => {
+    const { references } = discoverHTML('<img src=small.jpg srcset="medium.jpg 800w, large.jpg 1600w" sizes=100vw>');
+    assert.deepStrictEqual(references.map(({ url, alternative }) => [url, Boolean(alternative)]), [
+      ['small.jpg', false],
+      ['medium.jpg', true],
+      ['large.jpg', true],
+    ]);
+  });
+
+  test('Prefers the first `source` of a `picture` to its `img`', () => {
+    const { references } = discoverHTML('<picture><source srcset="a.avif 1x, a2.avif 2x" type=image/avif><source srcset=a.webp type=image/webp><img src=a.jpg></picture><img srcset="b.jpg, b2.jpg 2x">');
+    assert.deepStrictEqual(references.filter(reference => !reference.alternative).map(reference => reference.url), ['a.avif', 'b.jpg']);
+    assert.strictEqual(references.length, 6);
+  });
+
+  test('Collects inline CSS, JS, JSON, and SVG with line numbers', () => {
+    const { inline } = discoverHTML(`<!DOCTYPE html>
+<style>.a { color: red }</style>
+<script>let a = 1;</script>
+<script type=module>import './x.js';</script>
+<script type=application/ld+json>{ "@type": "WebSite" }</script>
+<script type=text/template><p>Not code</p></script>
+<svg viewBox="0 0 1 1"><svg><rect/></svg><style>.b{}</style></svg>`);
+
+    assert.deepStrictEqual(inline.map(({ kind, line }) => [kind, line]), [
+      ['css', 2],
+      ['js', 3],
+      ['js', 4],
+      ['json', 5],
+      ['svg', 7],
+    ]);
+    assert.ok(inline[2].module);
+    assert.strictEqual(inline[4].text, '<svg viewBox="0 0 1 1"><svg><rect/></svg><style>.b{}</style></svg>');
+  });
+
+  test('Keeps `style` attributes apart, for minifying one by one', () => {
+    const { inline } = discoverHTML('<p style="color: red">a</p><p style="color: blue; margin: 0px">b</p>');
+    assert.deepStrictEqual(inline[0].parts, ['color: red', 'color: blue; margin: 0px']);
+    assert.strictEqual(inline[0].label, 'style attributes (2)');
+  });
+
+  test('Reads the import map', () => {
+    const { importMap } = discoverHTML('<script type=importmap>{"imports":{"lib":"/lib/index.js"}}</script>');
+    assert.deepStrictEqual(importMap, { imports: { lib: '/lib/index.js' } });
+  });
+});
+
+describe('`discoverCSS()`', () => {
+  test('Finds `@import` rules and `url()` values, skipping data URLs and fragments', () => {
+    const references = discoverCSS('@import "base.css"; .a { background: url(bg.png) } .b { background: url("data:image/png;base64,AAA") } .c { filter: url(#blur) }');
+    assert.deepStrictEqual(references.map(({ url, hint }) => [url, hint]), [['base.css', 'css'], ['bg.png', undefined]]);
+  });
+
+  test('Finds references in `style` attribute declarations', () => {
+    assert.deepStrictEqual(urls(discoverCSS('background: url(a.png)', { declarations: true })), ['a.png']);
+  });
+
+  test('Falls back on patterns for CSS Lightning CSS can’t read', () => {
+    assert.deepStrictEqual(urls(discoverCSS('@import url(x.css); .a { background: url(\'y.png\') } }}} @media {')), ['x.css', 'y.png']);
+  });
+
+  test('Marks font sources browsers skip as alternatives', () => {
+    const references = discoverCSS(`@font-face {
+      font-family: Icons;
+      src: url(icons.eot);
+      src: url(icons.eot?#iefix) format("embedded-opentype"), url(data:font/woff;base64,AAA) format("woff"), url(icons.ttf) format("truetype");
+    }
+    @font-face {
+      src: local("Font"), url(font.woff2) format("woff2"), url(font.woff) format("woff");
+    }`);
+    assert.deepStrictEqual(references.filter(reference => !reference.alternative).map(reference => reference.url), ['font.woff2']);
+    assert.strictEqual(references.filter(reference => reference.alternative).length, 4);
+  });
+});
+
+describe('`discoverModuleImports()`', () => {
+  test('Returns static imports and re-exports, not dynamic imports', () => {
+    const imports = discoverModuleImports(`import a from './a.js';
+import './side-effect.js';
+export { b } from '../b.js';
+export * from 'lib';
+const c = await import('./lazy.js');`);
+    assert.deepStrictEqual(imports, ['./a.js', './side-effect.js', '../b.js', 'lib']);
+  });
+
+  test('Returns nothing for code that doesn’t parse as a module', () => {
+    assert.deepStrictEqual(discoverModuleImports('with (a) {}'), []);
+  });
+});
+
+describe('`resolveSpecifier()`', () => {
+  const importMap = { imports: { lib: '/vendor/lib.js', 'pkg/': '/vendor/pkg/' }, urlBase: 'https://example.com/' };
+
+  test('Resolves relative and absolute specifiers against the module', () => {
+    assert.strictEqual(resolveSpecifier('./a.js', 'https://example.com/js/main.js', importMap), 'https://example.com/js/a.js');
+    assert.strictEqual(resolveSpecifier('https://cdn.example/x.js', 'https://example.com/', importMap), 'https://cdn.example/x.js');
+  });
+
+  test('Resolves bare specifiers through the import map, including prefixes', () => {
+    assert.strictEqual(resolveSpecifier('lib', 'https://example.com/js/main.js', importMap), 'https://example.com/vendor/lib.js');
+    assert.strictEqual(resolveSpecifier('pkg/sub.js', 'https://example.com/js/main.js', importMap), 'https://example.com/vendor/pkg/sub.js');
+  });
+
+  test('Returns `null` for bare specifiers without a mapping', () => {
+    assert.strictEqual(resolveSpecifier('unknown', 'https://example.com/', importMap), null);
+  });
+});
+
+describe('`parseSrcset()`', () => {
+  test('Returns candidate URLs, including ones with commas', () => {
+    assert.deepStrictEqual(
+      parseSrcset('https://cdn.example/c_fill,w_400/a.jpg 400w, https://cdn.example/c_fill,w_800/a.jpg 800w'),
+      ['https://cdn.example/c_fill,w_400/a.jpg', 'https://cdn.example/c_fill,w_800/a.jpg'],
+    );
+    assert.deepStrictEqual(parseSrcset('a.jpg 1x,b.jpg 2x'), ['a.jpg', 'b.jpg']);
+    // Per HTML, a comma only ends a URL when followed by whitespace or at its end
+    assert.deepStrictEqual(parseSrcset('a.jpg,b.jpg 2x'), ['a.jpg,b.jpg']);
+  });
+});

@@ -1,0 +1,75 @@
+{
+  "author": "Jens Oliver Meiert",
+  "bin": {
+    "perfylactic": "bin/perfylactic.js"
+  },
+  "dependencies": {
+    "acorn": "^8.19.0",
+    "html-minifier": "^5.5.3",
+    "htmlparser2": "^12.0.0",
+    "lightningcss": "^1.33.0",
+    "svgo": "^4.1.0",
+    "terser": "^5.51.4"
+  },
+  "description": "Web page performance checker for minification, compression, and more, measured on everything a URL references",
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "globals": "^17.15.0",
+    "playwright-core": "^1.66.0",
+    "typescript": "^7.0.2"
+  },
+  "engines": {
+    "node": ">=22.15.0"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.js"
+    }
+  },
+  "files": [
+    "bin",
+    "src"
+  ],
+  "funding": "https://github.com/j9t/perfylactic?sponsor=1",
+  "homepage": "https://github.com/j9t/perfylactic",
+  "keywords": [
+    "brotli",
+    "caching",
+    "compression",
+    "gzip",
+    "minification",
+    "optimization",
+    "performance",
+    "perfylactic",
+    "qa",
+    "web-performance",
+    "zstd"
+  ],
+  "license": "MIT",
+  "name": "perfylactic",
+  "peerDependencies": {
+    "playwright-core": "^1.66.0"
+  },
+  "peerDependenciesMeta": {
+    "playwright-core": {
+      "optional": true
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/j9t/perfylactic.git"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "prepare": "git config core.hooksPath .githooks || true",
+    "start": "node ./bin/perfylactic.js",
+    "test": "npm run test:types && node --test \"test/**/*.test.js\"",
+    "test:types": "tsc"
+  },
+  "type": "module",
+  "types": "src/index.d.ts",
+  "version": "1.0.0"
+}

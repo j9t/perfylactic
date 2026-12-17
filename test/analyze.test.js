@@ -1,0 +1,279 @@
+import { after, before, describe, test } from 'node:test';
+import assert from 'node:assert';
+import { analyze, builtInChecks } from '../src/index.js';
+import { formatBytes, formatSaving } from '../src/lib/format.js';
+import { CACHE_LONG, cssVerbose, jpegWithMetadata, jsVerbose, startServer } from './helpers.js';
+
+const jsMinified = 'function a(b){return b*2}export{a};';
+const sourceMap = Buffer.from(JSON.stringify({ version: 3, sources: ['app.js'], mappings: 'AAAA'.repeat(800) })).toString('base64');
+
+// One page with something for every check to find
+function siteRoutes(originOther) {
+  const html = `<!DOCTYPE html>
+<html lang=en>
+<head>
+  <title>Test page</title>
+  <link rel=stylesheet href=/plain.css>
+  <link rel=stylesheet href=/gzip.css>
+  <link rel=preload as=font href=/font.ttf crossorigin>
+  <style>
+${cssVerbose(2, 30)}
+  </style>
+</head>
+<body>
+  <img src=/photo.jpg alt="">
+  <img src=/missing.png alt="">
+  <img src=/moved.jpg alt="">
+  <img src=/small.jpg srcset="/large.jpg 2x" alt="">
+  <video src=/movie.mp4></video>
+  <script src=/app.min.js></script>
+  <script src=/copy.js></script>
+  <script src=/app.3f2a1b9c.js></script>
+  <script src=/embedded-map.js></script>
+  <script src=/linked-map.js></script>
+  <script type=module src=/mod.js></script>
+  <script src=${originOther}/third.js></script>
+</body>
+</html>`;
+
+  return {
+    '/': { body: html, type: 'text/html; charset=utf-8', encoding: 'br', headers: { 'cache-control': 'no-cache', etag: '"1"' } },
+    '/plain.css': { body: `${cssVerbose()}\n.missing { background: url(/missing-bg.png) }`, type: 'text/css' },
+    '/gzip.css': { body: cssVerbose(3, 400), type: 'text/css', encoding: 'gzip', headers: CACHE_LONG },
+    '/font.ttf': { body: Buffer.alloc(20000, 'glyphs '), type: 'font/ttf', headers: CACHE_LONG },
+    '/photo.jpg': { body: jpegWithMetadata(4000), type: 'image/jpeg', headers: CACHE_LONG },
+    '/moved.jpg': { status: 301, headers: { location: '/photo-new.jpg' } },
+    '/photo-new.jpg': { body: jpegWithMetadata(10), type: 'image/jpeg', headers: CACHE_LONG },
+    '/small.jpg': { body: jpegWithMetadata(20), type: 'image/jpeg', headers: CACHE_LONG },
+    '/large.jpg': { body: jpegWithMetadata(30), type: 'image/jpeg', headers: CACHE_LONG },
+    '/app.min.js': { body: jsMinified, type: 'text/javascript', encoding: 'br', headers: CACHE_LONG },
+    '/copy.js': { body: jsMinified, type: 'text/javascript', encoding: 'br', headers: CACHE_LONG },
+    '/app.3f2a1b9c.js': { body: 'console.log(1);', type: 'text/javascript', headers: { 'cache-control': 'max-age=60' } },
+    '/embedded-map.js': { body: `console.log(2);\n//# sourceMappingURL=data:application/json;base64,${sourceMap}`, type: 'text/javascript', headers: CACHE_LONG },
+    '/linked-map.js': { body: 'console.log(3);\n//# sourceMappingURL=linked-map.js.map', type: 'text/javascript', headers: CACHE_LONG },
+    '/linked-map.js.map': { body: '{"version":3}', type: 'application/json' },
+    '/mod.js': { body: 'import { a } from \'./dep.js\';\na();', type: 'text/javascript', headers: CACHE_LONG },
+    '/dep.js': { body: jsVerbose(1, 200), type: 'text/javascript', encoding: 'br', headers: CACHE_LONG },
+    '/third.js': { body: jsVerbose(4), type: 'text/javascript' },
+  };
+}
+
+describe('`analyze()`', () => {
+  let server, report;
+
+  before(async () => {
+    // Routes are read per request, so they can name the server’s second host once it listens
+    const routes = {};
+    server = await startServer(routes);
+    Object.assign(routes, siteRoutes(server.originOther));
+    report = await analyze(`${server.origin}/`);
+  });
+
+  after(() => server.close());
+
+  const find = (check, path, label) => report.findings.filter(finding => finding.check === check && finding.url === `${server.origin}${path}` && (label === undefined || finding.label?.startsWith(label)));
+
+  test('Fetches what the page references, following CSS and module imports', () => {
+    const paths = report.resources.filter(resource => !resource.inline).map(resource => resource.url.replace(server.origin, ''));
+    for (const path of ['/', '/plain.css', '/gzip.css', '/font.ttf', '/photo.jpg', '/app.min.js', '/mod.js', '/dep.js', '/missing-bg.png', '/small.jpg']) {
+      assert.ok(paths.includes(path), path);
+    }
+    assert.ok(!paths.includes('/large.jpg'));
+  });
+
+  test('Lists alternatives and media files as skipped', () => {
+    const reasons = Object.fromEntries(report.skipped.map(entry => [entry.url.replace(server.origin, ''), entry.reason]));
+    assert.strictEqual(reasons['/large.jpg'], 'srcset candidate');
+    assert.strictEqual(reasons['/movie.mp4'], 'media file');
+  });
+
+  test('Flags uncompressed text as an error, with the savings measured', () => {
+    const [finding] = find('compression', '/plain.css');
+    assert.strictEqual(finding.severity, 'error');
+    const resource = report.resources.find(item => item.url === `${server.origin}/plain.css`);
+    assert.strictEqual(finding.savings, resource.bytes.transfer - resource.bytes.compressed.original.br);
+    assert.strictEqual(finding.message, `Served uncompressed (${formatBytes(resource.bytes.transfer)}); compressing with Brotli would save ${formatSaving(finding.savings, resource.bytes.transfer)}`);
+  });
+
+  test('Flags Gzip as weaker than Brotli, and Brotli at a low level as a notice', () => {
+    const [gzip] = find('compression', '/gzip.css');
+    const { bytes: bytesGzip } = report.resources.find(item => item.url === `${server.origin}/gzip.css`);
+    assert.strictEqual(gzip.severity, 'warning');
+    assert.strictEqual(gzip.message, `Served with Gzip (${formatBytes(bytesGzip.transfer)}); Brotli would save ${formatSaving(gzip.savings, bytesGzip.transfer)}`);
+    const [brotli] = find('compression', '/dep.js');
+    const { bytes: bytesBrotli } = report.resources.find(item => item.url === `${server.origin}/dep.js`);
+    assert.strictEqual(brotli.severity, 'notice');
+    assert.strictEqual(brotli.message, `Served with Brotli at a lower level (${formatBytes(bytesBrotli.transfer)}); level 5, a common default, would save ${formatSaving(brotli.savings, bytesBrotli.transfer)}`);
+  });
+
+  test('Flags uncompressed fonts in compressible formats, and the format', () => {
+    assert.strictEqual(find('compression', '/font.ttf')[0].severity, 'error');
+    assert.strictEqual(find('fonts', '/font.ttf')[0].severity, 'warning');
+  });
+
+  test('Flags unminified files, measuring savings after compression', () => {
+    const [finding] = find('minification', '/dep.js');
+    assert.strictEqual(finding.severity, 'warning');
+    const resource = report.resources.find(item => item.url === `${server.origin}/dep.js`);
+    assert.strictEqual(finding.savings, resource.bytes.compressed.original.br - resource.bytes.compressed.minified.br);
+    assert.strictEqual(find('minification', '/app.min.js').length, 0);
+  });
+
+  test('States the uncompressed and the compressed savings in its message', () => {
+    const [finding] = find('minification', '/dep.js');
+    const { bytes } = report.resources.find(item => item.url === `${server.origin}/dep.js`);
+    const raw = formatSaving(bytes.text - bytes.minified, bytes.text);
+    const compressed = formatSaving(finding.savings, bytes.compressed.original.br);
+    assert.strictEqual(finding.message, `Minifying would save ${raw} uncompressed, or ${compressed} with Brotli`);
+
+    const [inline] = find('minification', '/', '<style>');
+    const { bytes: bytesInline } = report.resources.find(item => item.inline && item.label.startsWith('<style>'));
+    assert.strictEqual(inline.message, `Minifying would save ${formatSaving(bytesInline.text - bytesInline.minified, bytesInline.text)} uncompressed; part of the page’s figures`);
+  });
+
+  test('Points out unminified inline code without counting it twice', () => {
+    const [finding] = find('minification', '/', '<style>');
+    assert.strictEqual(finding.severity, 'notice');
+    assert.strictEqual(finding.savings, undefined);
+
+    const fetched = report.resources.filter(resource => !resource.inline && !resource.error);
+    assert.strictEqual(report.summary.transfer, fetched.reduce((total, resource) => total + resource.bytes.transfer, 0));
+    assert.strictEqual(report.summary.potential, fetched.reduce((total, resource) => total + resource.bytes.potential, 0));
+  });
+
+  test('Flags missing and short caching of subresources', () => {
+    assert.match(find('caching', '/plain.css')[0].message, /No `Cache-Control: max-age`/);
+    assert.match(find('caching', '/app.3f2a1b9c.js')[0].message, /fingerprinted/);
+    assert.strictEqual(find('caching', '/').length, 0);
+    assert.strictEqual(find('caching', '/app.min.js').length, 0);
+  });
+
+  test('Reports failed references by how likely browsers request them', () => {
+    assert.strictEqual(find('requests', '/missing.png')[0].severity, 'error');
+    assert.strictEqual(find('requests', '/missing-bg.png')[0].severity, 'warning');
+    assert.match(find('requests', '/moved.jpg')[0].message, /Redirected 1 time/);
+  });
+
+  test('Measures image metadata', () => {
+    const [finding] = find('images', '/photo.jpg');
+    assert.strictEqual(finding.savings, 4004);
+    assert.strictEqual(find('images', '/small.jpg').length, 0);
+  });
+
+  test('Flags content downloaded twice', () => {
+    const [finding] = find('duplicates', '/copy.js');
+    assert.strictEqual(finding.message, `Same content as /app.min.js, downloaded again (${formatBytes(finding.savings)}) under a different URL`);
+    assert.strictEqual(find('duplicates', '/app.min.js').length, 0);
+  });
+
+  test('Flags embedded source maps, and notes public ones', () => {
+    assert.strictEqual(find('source-maps', '/embedded-map.js')[0].severity, 'warning');
+    assert.match(find('source-maps', '/linked-map.js')[0].message, /Source map is public/);
+  });
+
+  test('Marks third-party findings', () => {
+    const [finding] = report.findings.filter(item => item.url === `${server.originOther}/third.js` && item.check === 'compression');
+    assert.strictEqual(finding.firstParty, false);
+    assert.strictEqual(report.summary.thirdParty.resources, 1);
+  });
+
+  test('Exempts local hosts from the protocol check', () => {
+    assert.strictEqual(report.findings.filter(finding => finding.check === 'protocol').length, 0);
+  });
+
+  test('Sorts findings by severity, then savings', () => {
+    const ranks = report.findings.map(finding => ['error', 'warning', 'notice'].indexOf(finding.severity));
+    assert.deepStrictEqual(ranks, [...ranks].sort((a, b) => a - b));
+  });
+
+  test('Returns a report that survives JSON serialization', () => {
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(report)), report);
+  });
+});
+
+describe('`analyze()` options', () => {
+  let server;
+  const routes = {
+    '/': { body: '<link rel=stylesheet href=/a.css><script src=/b.js></script><script src=/c.js></script>', type: 'text/html' },
+    '/a.css': { body: cssVerbose(), type: 'text/css' },
+    '/b.js': { body: 'console.log(1)', type: 'text/javascript' },
+    '/c.js': { body: 'console.log(2)', type: 'text/javascript' },
+  };
+
+  before(async () => {
+    server = await startServer(routes);
+  });
+
+  after(() => server.close());
+
+  test('Runs custom checks alongside the built-in ones', async () => {
+    const check = {
+      id: 'no-css',
+      resource: resource => resource.kind === 'css' && !resource.inline ? { severity: 'notice', message: 'CSS found' } : undefined,
+      page: ({ resources }) => ({ severity: 'notice', message: `${resources.length} resources` }),
+    };
+    const report = await analyze(`${server.origin}/`, { checks: [check] });
+    const findings = report.findings.filter(finding => finding.check === 'no-css');
+    assert.deepStrictEqual(findings.map(finding => finding.message).sort(), ['4 resources', 'CSS found']);
+    assert.strictEqual(findings.find(finding => finding.message === 'CSS found').url, `${server.origin}/a.css`);
+  });
+
+  test('Runs only the checks asked for', async () => {
+    const report = await analyze(`${server.origin}/`, { only: ['minification'] });
+    assert.ok(report.findings.length > 0);
+    assert.ok(report.findings.every(finding => finding.check === 'minification'));
+    const skipped = await analyze(`${server.origin}/`, { skip: ['compression', 'caching'] });
+    assert.ok(skipped.findings.every(finding => !['compression', 'caching'].includes(finding.check)));
+  });
+
+  test('Fails on unknown and invalid checks', async () => {
+    await assert.rejects(analyze(`${server.origin}/`, { only: ['nope'] }), /Unknown check `nope`/);
+    await assert.rejects(analyze(`${server.origin}/`, { checks: [{ id: 'empty' }] }), /needs an `id` and a `resource\(\)` or `page\(\)`/);
+    await assert.rejects(analyze(`${server.origin}/`, { checks: [builtInChecks[0]] }), /Duplicate check ID `requests`/);
+  });
+
+  test('Reports a failing check instead of failing the run', async () => {
+    const check = { id: 'broken', page: () => { throw new Error('Oops'); } };
+    const report = await analyze(`${server.origin}/`, { checks: [check] });
+    assert.deepStrictEqual(report.checkErrors, [{ check: 'broken', message: 'Oops' }]);
+  });
+
+  test('Uses custom minifiers', async () => {
+    const report = await analyze(`${server.origin}/`, { minifiers: { css: text => text }, only: ['minification'] });
+    assert.strictEqual(report.findings.filter(finding => finding.url.endsWith('/a.css')).length, 0);
+  });
+
+  test('Honors the minimum savings', async () => {
+    const report = await analyze(`${server.origin}/`, { only: ['minification'], thresholds: { minSavings: 1e9 } });
+    assert.strictEqual(report.findings.length, 0);
+  });
+
+  test('Stops fetching at the resource limit', async () => {
+    const report = await analyze(`${server.origin}/`, { maxResources: 2 });
+    assert.strictEqual(report.summary.resources, 2);
+    assert.deepStrictEqual(report.skipped.map(entry => entry.reason), ['limit of 2 resources reached', 'limit of 2 resources reached']);
+  });
+
+  test('Measures with the reference encoding asked for', async () => {
+    const report = await analyze(`${server.origin}/`, { referenceEncoding: 'zstd', only: ['compression'] });
+    assert.match(report.findings.find(finding => finding.url.endsWith('/a.css')).message, /compressing with Zstandard would save/);
+    await assert.rejects(analyze(`${server.origin}/`, { referenceEncoding: 'lzma' }), /Unknown reference encoding/);
+  });
+
+  test('Skips third-party resources when asked to', async () => {
+    const serverOther = await startServer({});
+    Object.assign(routes, { '/third': { body: `<script src=${serverOther.originOther}/x.js></script>`, type: 'text/html' } });
+    try {
+      const report = await analyze(`${server.origin}/third`, { thirdParty: false });
+      assert.strictEqual(report.skipped[0].reason, 'third-party resource');
+      assert.strictEqual(report.summary.resources, 1);
+    } finally {
+      await serverOther.close();
+    }
+  });
+
+  test('Rejects URLs it can’t fetch', async () => {
+    await assert.rejects(analyze('ftp://example.com/'), /Not an HTTP\(S\) URL/);
+    await assert.rejects(analyze('http://127.0.0.1:9/'), err => err.inputError && /Could not fetch/.test(err.message));
+  });
+});
