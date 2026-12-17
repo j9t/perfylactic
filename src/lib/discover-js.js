@@ -53,6 +53,8 @@ function normalizeMap(map = {}, urlBase) {
 
 const normalized = new WeakMap();
 
+const byPrefixDescending = ([a], [b]) => (a < b ? 1 : -1);
+
 function normalizeImportMap(importMap) {
   if (!normalized.has(importMap)) {
     const { imports, scopes, urlBase } = importMap;
@@ -62,7 +64,7 @@ function normalizeImportMap(importMap) {
       scopes: [...new Map(Object.entries(scopes ?? {})
         .map(([prefix, map]) => [parseURL(prefix, urlBase), normalizeMap(map, urlBase)])
         .filter(([prefix]) => prefix))]
-        .sort(([a], [b]) => (a < b ? 1 : -1)),
+        .sort(byPrefixDescending),
     });
   }
   return normalized.get(importMap);
@@ -86,12 +88,14 @@ export function mergeImportMaps(maps, urlBase) {
       addNew(scopes.get(prefix), scope);
     }
   }
-  // Keys and addresses are absolute now, so they normalize to themselves
-  return {
+  const merged = {
     imports: Object.fromEntries(imports),
     scopes: Object.fromEntries([...scopes].map(([prefix, scope]) => [prefix, Object.fromEntries(scope)])),
     urlBase,
   };
+  // Stored as normalized, so resolving doesn’t parse the merged entries again
+  normalized.set(merged, { imports, scopes: [...scopes].sort(byPrefixDescending) });
+  return merged;
 }
 
 // A URL, `null` for a blocked or invalid mapping, `undefined` if the map doesn’t cover the specifier

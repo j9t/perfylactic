@@ -114,6 +114,31 @@ describe('Browser mode', { skip: reasonSkip }, () => {
     }
   });
 
+  test('Sends configured headers within cross-site frames of approved hosts', async () => {
+    const routes = {};
+    const serverFrames = await startServer(routes);
+    Object.assign(routes, {
+      '/': { type: 'text/html', body: `<iframe src=${serverFrames.originOther}/frame></iframe>` },
+      '/frame': { type: 'text/html', body: '<link rel=stylesheet href=/frame.css><img src=/frame.png alt="">' },
+      '/frame.css': { type: 'text/css', body: 'a { color: red }' },
+      '/frame.png': image,
+    });
+    try {
+      await analyze(`${serverFrames.origin}/`, { browser: true, headers: { Authorization: 'Bearer secret' }, firstPartyHosts: ['localhost'] });
+      const sent = serverFrames.requests.filter(request => request.headers['sec-ch-ua'] && request.host === 'localhost');
+      assert.deepStrictEqual(sent.map(request => request.path).sort(), ['/frame', '/frame.css', '/frame.png']);
+      assert.ok(sent.every(request => request.headers.authorization === 'Bearer secret'));
+    } finally {
+      await serverFrames.close();
+    }
+  });
+
+  test('Fails on headers Chrome refuses to send, rather than stalling', async () => {
+    const started = Date.now();
+    await assert.rejects(analyze(`${server.origin}/`, { browser: true, headers: { Host: 'example.net' } }), /Chrome refused to send the `host` header/);
+    assert.ok(Date.now() - started < 10000);
+  });
+
   test('Is turned on by `--viewport` on the command line', async () => {
     const { stdout } = await run([`${server.origin}/`, '--viewport', '412x823@1.75', '--fail-on', 'none']);
     assert.match(stdout, /loaded in a browser at 412×823 \(1\.75x\)/);

@@ -49,6 +49,30 @@ async function launch(chromium) {
   }
 }
 
+// A DevTools session for a frame running in its own process, reached through
+// its parent’s session (Playwright’s sessions can’t address it directly)
+function childSession(parent, sessionId) {
+  const pending = new Map();
+  const listeners = new Map();
+  let id = 0;
+  parent.on('Target.receivedMessageFromTarget', event => {
+    if (event.sessionId !== sessionId) return;
+    const message = JSON.parse(event.message);
+    if (!message.id) return listeners.get(message.method)?.(message.params);
+    const { resolve, reject } = pending.get(message.id) ?? {};
+    pending.delete(message.id);
+    if (message.error) reject?.(new Error(message.error.message));
+    else resolve?.(message.result);
+  });
+  return {
+    on: (method, listener) => listeners.set(method, listener),
+    send: (method, params = {}) => new Promise((resolve, reject) => {
+      pending.set(++id, { resolve, reject });
+      parent.send('Target.sendMessageToTarget', { sessionId, message: JSON.stringify({ id, method, params }) }).catch(reject);
+    }),
+  };
+}
+
 // Parses `1350x940` or `412x823@1.75`
 export function parseViewport(value) {
   const match = String(value).match(/^(\d+)x(\d+)(?:@(\d+(?:\.\d+)?))?$/);
@@ -73,18 +97,38 @@ export async function observePage(url, { viewport = VIEWPORT_DEFAULT, userAgent,
 
     // Per request rather than `extraHTTPHeaders`, which would send them to every
     // host; via CDP rather than `route()`, which skips redirect hops and carries
-    // overrides along them, so every hop gets checked anew (cross-site frames
-    // running in their own process aren’t covered, and get none)
-    if (Object.keys(headers).length) {
-      const cdp = await context.newCDPSession(page);
-      cdp.on('Fetch.requestPaused', ({ requestId, request }) => {
-        const headersRequest = Object.fromEntries(Object.entries(request.headers).map(([name, value]) => [name.toLowerCase(), value]));
-        const headersSent = sendsHeaders(request.url) ? { ...headersRequest, ...headers } : headersRequest;
-        // Fails once the request is canceled or the browser closes, which leaves nothing to do
-        cdp.send('Fetch.continueRequest', { requestId, headers: Object.entries(headersSent).map(([name, value]) => ({ name, value: String(value) })) }).catch(() => {});
-      });
-      await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] });
-    }
+    // overrides along them, so every hop gets checked anew
+    let refused = null;
+    const continueRequest = async (session, { requestId, request }) => {
+      const headersRequest = Object.fromEntries(Object.entries(request.headers).map(([name, value]) => [name.toLowerCase(), value]));
+      const headersSent = sendsHeaders(request.url) && Object.entries({ ...headersRequest, ...headers }).map(([name, value]) => ({ name, value: String(value) }));
+      try {
+        await session.send('Fetch.continueRequest', { requestId, ...(headersSent && { headers: headersSent }) });
+      } catch (err) {
+        // Still paused if Chrome refused the headers, rather than the request
+        // being canceled or the browser closing: fail it, and then the run
+        try {
+          await session.send('Fetch.failRequest', { requestId, errorReason: 'Failed' });
+        } catch {
+          return;
+        }
+        const name = err.message.match(/Unsafe header: (\S+)/)?.[1];
+        refused ??= name ? `the \`${name}\` header` : `the configured headers (${err.message})`;
+      }
+    };
+    // Frames in their own process (cross-site ones) are attached while paused
+    // at their start, so none of their requests go out unchecked
+    const intercept = async session => {
+      session.on('Fetch.requestPaused', event => continueRequest(session, event));
+      session.on('Target.attachedToTarget', ({ sessionId }) => intercept(childSession(session, sessionId)).catch(() => {}));
+      try {
+        await session.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] });
+        await session.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: false, filter: [{ type: 'iframe' }] });
+      } finally {
+        await session.send('Runtime.runIfWaitingForDebugger');
+      }
+    };
+    if (Object.keys(headers).length) await intercept(await context.newCDPSession(page));
 
     page.on('request', request => {
       const type = request.resourceType();
@@ -99,8 +143,9 @@ export async function observePage(url, { viewport = VIEWPORT_DEFAULT, userAgent,
       await page.goto(url, { waitUntil: 'networkidle', timeout });
     } catch (err) {
       // A page that never goes quiet (polling, streaming) still yields what it requested
-      if (err.name !== 'TimeoutError') throw err;
+      if (!refused && err.name !== 'TimeoutError') throw err;
     }
+    if (refused) throw inputError(`Chrome refused to send ${refused} in browser mode`);
   } finally {
     await browser.close();
   }
