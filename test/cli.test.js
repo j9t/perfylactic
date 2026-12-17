@@ -12,7 +12,8 @@ describe('CLI', () => {
     server = await startServer({
       '/': { body: '<!DOCTYPE html><title>Test</title><link rel=stylesheet href=/a.css>', type: 'text/html', encoding: 'br' },
       '/a.css': { body: cssVerbose(), type: 'text/css', headers: { 'cache-control': 'max-age=3600' } },
-      '/clean': { body: '<!DOCTYPE html><title>Clean</title>', type: 'text/html' },
+      '/clean': { body: '<!DOCTYPE html><title>Clean</title><link rel=icon href="data:,">', type: 'text/html' },
+      '/down': { body: 'Unavailable', type: 'text/plain', status: 503 },
     });
   });
 
@@ -60,6 +61,12 @@ describe('CLI', () => {
     assert.strictEqual((await run([`${server.origin}/`, '--fail-on', 'none'])).status, 0);
     assert.strictEqual((await run([`${server.origin}/clean`])).status, 0);
     assert.strictEqual((await run([`${server.origin}/clean`, '--fail-on', 'notice'])).status, 0);
+  });
+
+  test('Exits 1 on a page that responds with an error status, whatever the `--fail-on` severity', async () => {
+    const { stdout, status } = await run([`${server.origin}/down`, '--fail-on', 'none']);
+    assert.match(stdout, /Could not analyze the page: HTTP 503/);
+    assert.strictEqual(status, 1);
   });
 
   test('Prints JSON, as an array for more than one URL', async () => {

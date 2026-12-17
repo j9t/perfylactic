@@ -7,10 +7,11 @@ import { ENCODINGS } from './lib/compress.js';
 import { discoverCSS } from './lib/discover-css.js';
 import { discoverHTML } from './lib/discover-html.js';
 import { discoverModuleImports, mergeImportMaps, resolveSpecifier } from './lib/discover-js.js';
+import { inputError } from './lib/errors.js';
 import { USER_AGENT, createClient } from './lib/fetch.js';
 import { classify, isCompressible, isText } from './lib/kinds.js';
 import { bestSize, measureBinary, measureText } from './lib/measure.js';
-import { isConditional } from './lib/references.js';
+import { VIA_FAVICON, isConditional } from './lib/references.js';
 import { defaultMinifiers, minifyText } from './lib/minify.js';
 import { POOL_MIN_SIZE, createPool } from './lib/pool.js';
 import { decodeText } from './lib/text.js';
@@ -19,7 +20,7 @@ import pkg from '../package.json' with { type: 'json' };
 
 export const SEVERITIES = ['error', 'warning', 'notice'];
 
-export const KIND_ORDER = ['html', 'css', 'js', 'json', 'svg', 'xml', 'text', 'font', 'image', 'media', 'other'];
+const KIND_ORDER = ['html', 'css', 'js', 'json', 'svg', 'xml', 'text', 'font', 'image', 'media', 'other'];
 
 export const DEFAULT_THRESHOLDS = {
   // Savings below either aren’t worth a finding
@@ -52,14 +53,7 @@ export const DEFAULT_OPTIONS = {
   viewport: VIEWPORT_DEFAULT,
 };
 
-// Marks a failure as caused by the input rather than by a bug
-function inputError(message) {
-  const err = new TypeError(message);
-  err.inputError = true;
-  return err;
-}
-
-export function resolveOptions(options = {}) {
+function resolveOptions(options = {}) {
   const settings = { ...DEFAULT_OPTIONS, ...options };
   settings.thresholds = { ...DEFAULT_THRESHOLDS, ...options.thresholds };
   settings.minifiers = { ...defaultMinifiers, ...options.minifiers };
@@ -114,7 +108,7 @@ function tally(resources) {
 }
 
 function summarize(resources, skipped, findings) {
-  const fetched = resources.filter(resource => !resource.inline);
+  const fetched = resources.filter(resource => !resource.inline && !resource.sameAs);
   const measured = fetched.filter(resource => !resource.error);
   const kinds = {};
   for (const kind of KIND_ORDER) {
@@ -249,6 +243,8 @@ export async function analyze(url, options = {}) {
       if (found.importMaps.length) importMap = mergeImportMaps(found.importMaps, baseDocument);
 
       for (const item of found.inline) addInline(resource, item);
+      // Browsers request it themselves, also in browser mode, where pages don’t report it
+      if (!found.icon) enqueue('/favicon.ico', base, resource.url, VIA_FAVICON, { hint: 'image' });
       if (!staticMode) return;
 
       for (const reference of found.references) {
@@ -278,6 +274,27 @@ export async function analyze(url, options = {}) {
       for (const specifier of discoverModuleImports(text)) {
         enqueue(resolveSpecifier(specifier, base, importMap), base, resource.url, 'import', { hint: 'js', module: true });
       }
+    }
+  }
+
+  // References that end up at the same URL are one download, kept as the
+  // page, the reference to that URL, or else the first; the others stay only
+  // for their redirects
+  function mergeRedirects(page) {
+    const kept = new Map([[page.urlFinal, page]]);
+    for (const resource of resources) {
+      if (resource.inline || kept.has(resource.urlFinal)) continue;
+      const direct = byURL.get(resource.urlFinal);
+      kept.set(resource.urlFinal, direct?.urlFinal === resource.urlFinal ? direct : resource);
+    }
+    for (const resource of resources) {
+      const keeper = kept.get(resource.urlFinal);
+      if (resource.inline || resource === keeper) continue;
+      keeper.referrers.push(...resource.referrers);
+      for (const key of ['status', 'format', 'mimeType', 'httpVersion', 'encoding', 'headers', 'duration', 'bytes', 'error']) delete resource[key];
+      bodies.delete(resource);
+      texts.delete(resource);
+      resource.sameAs = keeper.url;
     }
   }
 
@@ -350,6 +367,7 @@ export async function analyze(url, options = {}) {
 
     // Loading adds to `pending` while it runs
     for (let i = 0; i < pending.length; i++) await pending[i];
+    mergeRedirects(page);
 
     const findings = [];
     const checkErrors = [];

@@ -34,6 +34,20 @@ describe('`discoverHTML()`', () => {
     assert.ok(references.find(reference => reference.url === 'mod.js').module);
   });
 
+  test('Marks classic scripts for legacy browsers (`nomodule`) as alternatives', () => {
+    const { references } = discoverHTML('<script nomodule src=legacy.js></script><script type=module nomodule src=mod.js></script>');
+    assert.deepStrictEqual(references.map(({ url, alternative }) => [url, alternative]), [
+      ['legacy.js', 'nomodule script'],
+      ['mod.js', undefined],
+    ]);
+  });
+
+  test('Tells whether the page names an icon', () => {
+    assert.strictEqual(discoverHTML('<link rel="shortcut icon" href=favicon.png>').icon, true);
+    assert.strictEqual(discoverHTML('<link rel=icon href="data:,">').icon, true);
+    assert.strictEqual(discoverHTML('<link rel=apple-touch-icon href=touch.png><template><link rel=icon href=x.png></template>').icon, false);
+  });
+
   test('Returns the first `base` element’s URL', () => {
     assert.strictEqual(discoverHTML('<base href="/static/"><base href="/other/">').base, '/static/');
   });

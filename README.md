@@ -1,10 +1,10 @@
-# Perfylactic, the Minification and Compression Checker
+# Perfylactic, a Web Performance Checker
 
 [![npm version](https://img.shields.io/npm/v/perfylactic.svg)](https://www.npmjs.com/package/perfylactic) [![Test status](https://github.com/j9t/perfylactic/workflows/Tests/badge.svg)](https://github.com/j9t/perfylactic/actions) [![Socket](https://badge.socket.dev/npm/package/perfylactic)](https://socket.dev/npm/package/perfylactic) <!-- [![GitHub Sponsors](https://badgen.net/static/Support/Open%20Source/cyan)](https://github.com/sponsors/j9t) --> [![Releases limited in December—consider supporting the maintainer](https://badgen.net/static/Releases%20limited%20in%20December/Maintainer%20is%20underfunded/red)](https://github.com/sponsors/j9t)
 
-Perfylactic is a web performance tool that takes a URL, fetches the page and everything it references—style sheets, scripts, images, fonts, icons, and what those reference in turn—and checks how well all of it is minified, compressed, and cached. It measures, minifying every HTML, CSS, JS, JSON, and SVG resource (inline code included), compressing it with Brotli at a common default level, and reporting the bytes that would actually be saved over the network.
+Perfylactic is a web performance tool that takes a URL, fetches the page and everything it references—style sheets, scripts, images, fonts, icons, and what those reference in turn—and checks how well all of it is minified, compressed, and cached. It minifies every HTML, CSS, JS, JSON, and SVG resource (inline code included), compresses it with Brotli at a common default level, and reports the bytes that would actually be saved over the network.
 
-That last part matters, as compression changes the picture. Minification that saves 40% of a file’s raw size may save far less once the file is compressed—and a server serving Gzip, or Brotli at a low level, may leave more on the table than a minifier.
+That matters, as compression changes the picture: Minification that saves 40% of a file’s raw size may save far less once the file is compressed—and a server using Gzip, or Brotli at a low level, may leave more on the table than a minifier.
 
 By default, Perfylactic finds references by reading the page’s code, which is fast and needs nothing but Node.js. For pages that load resources through JavaScript, [browser mode](#browser-mode) loads the page in headless Chrome to see what it actually requests.
 
@@ -47,7 +47,7 @@ Includes 1 resource (50 B) referenced only from CSS (loaded only where pages use
 Summary: 1 error, 5 warnings, 4 notices, potential savings of 30.5 kB (52.3% of 58.3 kB)
 ```
 
-Findings are grouped by resource, starting with the most severe and most rewarding. Third-party resources follow in a section of their own. Where it can be measured, a finding states what fixing it would save.
+Findings are grouped by resource, the most severe and most rewarding first, with third-party resources in a section of their own. Where measurable, a finding states what fixing it would save.
 
 ## Usage
 
@@ -82,7 +82,7 @@ Pass one or more URLs; `https://` is assumed where no scheme is given. Each page
 | `--help`, `-h` | Show usage information |
 | `--version`, `-v` | Show the version |
 
-The exit code is `1` if a page couldn’t be fetched, or if it has first-party findings at or above the `--fail-on` severity—errors, by default. Third-party findings never fail a run, as they’re usually outside the site’s control. That makes Perfylactic usable as a gate in CI, e.g., against a staging deployment: `npx perfylactic --fail-on warning staging.example.com`.
+The exit code is `1` if a page couldn’t be fetched or responds with an error status, or if it has first-party findings at or above the `--fail-on` severity—errors, by default. Third-party findings never fail a run, as they’re usually outside the site’s control. That makes Perfylactic usable as a gate in CI, e.g., against a staging deployment: `npx perfylactic --fail-on warning staging.example.com`.
 
 Resources on the page’s host and its subdomains count as first-party (`www.` aside, so `static.example.com` belongs to `www.example.com`). A CDN on another domain doesn’t—name it with `--first-party-host` to have its findings count.
 
@@ -95,7 +95,7 @@ npm i -D playwright-core
 npx perfylactic --browser example.com
 ```
 
-With `--browser` (or `browser: true` in the API and the config file), Perfylactic loads the page in headless Chrome first and records the GET requests the page makes until the network goes quiet—what scripts load included. It then fetches and measures those resources the same way as without the browser, so figures mean the same in both modes. Compared to reading the code, this…
+With `--browser` (or `browser: true` in the API and the config file), Perfylactic loads the page in headless Chrome and records the GET requests it makes until the network goes quiet. It then fetches and measures those resources as without the browser, so figures mean the same in both modes. Compared to reading the code, this…
 
 * …includes what scripts load (client-side rendered content, embeds, dynamic imports);
 * …includes only the CSS images and fonts the page uses (rather than every `url()` and `unicode-range` subset);
@@ -177,7 +177,8 @@ console.log(report.summary.potential, report.findings);
   summary,            // totals: `resources`, `transfer`, `decoded`, `potential`, `failed`, `skipped`,
                       // `firstParty`, `thirdParty`, `conditional`, `kinds`, and finding counts
   findings,           // [{ check, severity, url, label, firstParty, message, savings, details }, …]
-  resources,          // every resource with its headers and `bytes`, inline code included
+  resources,          // every resource with its headers and `bytes`, inline code included;
+                      // one redirecting to another names it as `sameAs`, without figures of its own
   skipped,            // [{ url, reason, firstParty, referrers }, …]
   checkErrors         // present if a check threw: [{ check, url, message }, …], `url` for resource checks
 }
@@ -247,7 +248,7 @@ Custom minifiers run on the main thread, as functions can’t be passed to worke
 
 | Check | Flags |
 | --- | --- |
-| `requests` | References that fail to load (an error, or a warning for CSS `url()` references, which browsers only request where a rule using them applies), and redirects |
+| `requests` | References that fail to load (a warning rather than an error for CSS `url()` references, which browsers only request where a rule applies, and for the default `/favicon.ico`), and redirects |
 | `compression` | Compressible resources served uncompressed, with a weaker encoding (Gzip rather than Brotli), or at a level below a common default; already-compressed formats (WOFF2, JPEG, …) served with HTTP compression anyway; compressed responses without `Vary: Accept-Encoding` |
 | `minification` | HTML, CSS, JS, JSON, and SVG that minification would make significantly smaller after compression; inline code (`style` and `script` elements, `style` attributes, `svg` elements) is pointed out, too |
 | `caching` | Subresources without `Cache-Control: max-age` or `Expires`, with `no-store`, revalidated without validators, or fingerprinted but cached for less than 30 days |
@@ -265,13 +266,13 @@ Perfylactic:
 
 1. …**fetches** the page the way a current browser would, sending its `Accept` and `Accept-Encoding` headers (Gzip, Deflate, Brotli, and Zstandard) along with a Chrome user agent that names Perfylactic. Responses are read before content decoding, so the transfer size is the number of bytes actually sent (excluding headers).
 
-2. …**discovers** what the page references without running scripts: style sheets, scripts, preloads, icons, images, video posters, and the `@import` rules and `url()` values in CSS (including inline CSS and `style` attributes). Static imports of JavaScript modules are followed, through import maps. `base` elements are honored, `template` contents are ignored. Of a responsive image, only the candidate browsers fall back to is fetched—a `picture` element’s first `source`, or an `img` element’s `src`—and of an `@font-face` rule, only the first source in a supported format. In [browser mode](#browser-mode), the requests the page makes in headless Chrome take the place of all this.
+2. …**discovers** what the page references without running scripts: style sheets, scripts, preloads, icons, images, video posters, and the `@import` rules and `url()` values in CSS (including inline CSS and `style` attributes). Static imports of JavaScript modules are followed, through import maps. `base` elements are honored; `template` contents and `nomodule` scripts are ignored. For a page that names no icon, `/favicon.ico` is fetched, as browsers do (in browser mode, too). References that redirect to the same URL count as one resource. Of a responsive image, only the candidate browsers fall back to is fetched—a `picture` element’s first `source`, or an `img` element’s `src`—and of an `@font-face` rule, only the first source in a supported format. In [browser mode](#browser-mode), the requests the page makes in headless Chrome take the place of all this.
 
-3. …**measures** every text resource: its size as text, minified, and compressed at a common default level of the reference encoding—Brotli at level 5 (Apache’s default; nginx’s is 6), Zstandard at level 3 (the library’s default; nginx’s module uses 1), Gzip at level 6 (zlib’s and Apache’s default; nginx’s is 1)—as servers compressing on the fly typically do. Precompressing static files at higher levels (like Brotli at level 11) can save another 5–15%, which Perfylactic doesn’t count. Minification uses [HTML Minifier](https://github.com/j9t/html-minifier) (`comprehensive` preset) for HTML, [Lightning CSS](https://lightningcss.dev/) for CSS, [Terser](https://terser.org/) for JavaScript, and [SVGO](https://svgo.dev/) for SVG. Identical content is measured once.
+3. …**measures** every text resource: its size as text, minified, and compressed at a common default level of the reference encoding—Brotli at level 5 (Apache’s default), Zstandard at level 3 (the library’s), Gzip at level 6 (zlib’s and Apache’s). Precompressing static files at higher levels (like Brotli at level 11) can save another 5–15%, which Perfylactic doesn’t count. Minification uses [HTML Minifier](https://github.com/j9t/html-minifier) (`comprehensive` preset) for HTML, [Lightning CSS](https://lightningcss.dev/) for CSS, [Terser](https://terser.org/) for JavaScript, and [SVGO](https://svgo.dev/) for SVG. Identical content is measured once.
 
-4. …**computes** each resource’s potential savings as its transfer size minus the smallest size measured—minified and compressed, compressed only, or, where compression doesn’t help, uncompressed. The potential savings in the summary are these figures, added up; what other checks find (image metadata, duplicate downloads) is stated with their findings instead, as it overlaps with them.
+4. …**computes** each resource’s potential savings as its transfer size minus the smallest size measured—minified and compressed, compressed only, or, where compression doesn’t help, uncompressed. The summary adds these up; what other checks find (image metadata, duplicate downloads) overlaps with them, so it’s stated with those findings only.
 
-5. …**runs the checks**, each of which looks at the measured resources and returns findings.
+5. …**runs the checks** on the measured resources.
 
 Page totals don’t count inline code separately, as it’s part of the page: HTML Minifier minifies inline CSS, JS, JSON, and SVG along with the markup.
 
@@ -279,7 +280,7 @@ Page totals don’t count inline code separately, as it’s part of the page: HT
 
 By default, Perfylactic analyzes what a page references, not what a browser ends up loading:
 
-* **Script-loaded resources aren’t seen.** Resources a page only requests by running JavaScript (beyond static module imports)—lazy-loaded images, client-side rendered content, third-party embeds—don’t show up. For pages built in the browser, this can be most of what they load.
+* **Script-loaded resources aren’t seen.** What a page only requests by running JavaScript (beyond static module imports)—lazy-loaded images, client-side rendered content, third-party embeds—doesn’t show up. For pages built in the browser, that can be most of it.
 * **CSS references are conditional.** An image in a `url()` is only requested where a rule using it applies, and a font only where text uses it (and, with `unicode-range`, needs it). Perfylactic fetches and checks them all; the report states how much of the total they make up.
 * **Responsive images are represented by one candidate.** Which `srcset` candidate a browser picks depends on the viewport and pixel density; Perfylactic checks the fallback.
 * **Embedded documents aren’t followed.** What `iframe`, `object`, and `embed` elements load—the documents themselves and what those reference—doesn’t show up.
@@ -291,8 +292,8 @@ By default, Perfylactic analyzes what a page references, not what a browser ends
 
 Either way:
 
-* **Servers may treat Perfylactic differently.** Some block automated requests, or vary what they serve by user agent or cookie; `--header` and `--user-agent` help where allowed. As headers may carry credentials, Perfylactic sends them only to hosts that are first-party to the URL as given, checking every request. Unlike for findings, which count as first-party by the page’s final URL, a page that redirects to another site doesn’t take headers along—name that site’s host with `--first-party-host`. If the URL given is HTTPS, headers never go over plain HTTP. In browser mode, Chrome refuses to send some headers, like `Host` and `Proxy-Authorization`; a run with one of them fails.
-* **Measuring takes time.** Minifying every resource adds up: Most pages take a few seconds at most, but pages with megabytes of JavaScript can take several seconds more.
+* **Servers may treat Perfylactic differently.** Some block automated requests, or vary what they serve by user agent or cookie; `--header` and `--user-agent` help where allowed. As headers may carry credentials, they go only to hosts first-party to the URL as given (checked on every request, redirects included), and never from HTTPS to plain HTTP; name other hosts, like the one a page redirects to, with `--first-party-host`. In browser mode, Chrome refuses some headers, like `Host`; a run with one of them fails.
+* **Measuring takes time.** Most pages take a few seconds at most; pages with megabytes of JavaScript take longer.
 
 ## Working on Perfylactic
 
@@ -330,6 +331,7 @@ src/
     measure.js         Minified and compressed sizes (steps 3 and 4)
     minify.js          The built-in minifiers
     compress.js        The encodings and their levels
+    errors.js          Errors that are the user’s to fix
     pool.js            Worker threads for minification
     references.js      How resources were referenced
     text.js            Decoding bodies to text

@@ -198,7 +198,7 @@ describe('`analyze()`', () => {
 describe('`analyze()` options', () => {
   let server;
   const routes = {
-    '/': { body: '<link rel=stylesheet href=/a.css><script src=/b.js></script><script src=/c.js></script>', type: 'text/html' },
+    '/': { body: '<link rel=icon href="data:,"><link rel=stylesheet href=/a.css><script src=/b.js></script><script src=/c.js></script>', type: 'text/html' },
     '/a.css': { body: cssVerbose(), type: 'text/css' },
     '/b.js': { body: 'console.log(1)', type: 'text/javascript' },
     '/c.js': { body: 'console.log(2)', type: 'text/javascript' },
@@ -348,6 +348,48 @@ describe('`analyze()` options', () => {
     const report = await analyze(`${server.origin}/moved`, { only: ['source-maps'] });
     assert.deepStrictEqual(report.findings.map(finding => finding.details.sourceMap), [`${server.origin}/en/inline.js.map`]);
     assert.match(report.findings[0].message, /Source map is public/);
+  });
+
+  test('Counts a reference redirecting to a fetched URL as that resource, flagging only the redirect', async () => {
+    Object.assign(routes, {
+      '/aliased': { body: '<link rel=icon href=/new.png><img src=/old.png alt=""><img src=/new.png alt="">', type: 'text/html' },
+      '/old.png': { status: 301, headers: { location: '/new.png' } },
+      '/new.png': { body: Buffer.alloc(3000, 1), type: 'image/png' },
+    });
+    const report = await analyze(`${server.origin}/aliased`, { skip: ['protocol'] });
+    const old = report.resources.find(resource => resource.url === `${server.origin}/old.png`);
+    assert.strictEqual(old.sameAs, `${server.origin}/new.png`);
+    assert.strictEqual(old.bytes, undefined);
+    assert.deepStrictEqual(report.findings.filter(finding => finding.url === old.url).map(finding => finding.check), ['requests']);
+    assert.strictEqual(report.findings.filter(finding => finding.check === 'duplicates').length, 0);
+    assert.strictEqual(report.summary.kinds.image.resources, 1);
+    assert.strictEqual(report.summary.kinds.image.transfer, 3000);
+  });
+
+  test('Fetches `/favicon.ico` for a page that names no icon, as browsers do', async () => {
+    Object.assign(routes, {
+      '/no-icon': { body: '<title>No icon</title>', type: 'text/html' },
+    });
+    const report = await analyze(`${server.origin}/no-icon`, { only: ['requests'] });
+    const [finding] = report.findings;
+    assert.strictEqual(finding.url, `${server.origin}/favicon.ico`);
+    assert.strictEqual(finding.severity, 'warning');
+    assert.match(finding.message, /browsers request it when a page names no icon/);
+  });
+
+  test('Fetches no source maps from other sites when skipping third-party resources', async () => {
+    const serverOther = await startServer({ '/x.js.map': { body: '{}', type: 'application/json' } });
+    Object.assign(routes, {
+      '/mapped': { body: '<script src=/mapped.js></script>', type: 'text/html' },
+      '/mapped.js': { body: `console.log(1);\n//# sourceMappingURL=${serverOther.originOther}/x.js.map`, type: 'text/javascript' },
+    });
+    try {
+      const report = await analyze(`${server.origin}/mapped`, { only: ['source-maps'], thirdParty: false });
+      assert.strictEqual(report.findings.length, 0);
+      assert.strictEqual(serverOther.requests.length, 0);
+    } finally {
+      await serverOther.close();
+    }
   });
 
   test('Skips third-party resources when asked to', async () => {

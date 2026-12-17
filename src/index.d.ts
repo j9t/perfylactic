@@ -44,6 +44,8 @@ export interface Resource {
   label?: string;
   bytes?: ResourceBytes;
   error?: string;
+  /** The resource this one redirects to, fetched under that URL; only `requests` reports on this one */
+  sameAs?: string;
 }
 
 export interface SkippedResource {

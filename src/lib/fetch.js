@@ -8,10 +8,10 @@ import zlib from 'node:zlib';
 import { promisify } from 'node:util';
 import pkg from '../../package.json' with { type: 'json' };
 
-export const USER_AGENT = `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Perfylactic/${pkg.version}`;
+export const USER_AGENT = `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 Perfylactic/${pkg.version}`;
 
 // What a current browser sends, so servers negotiate as they would for visitors
-export const ACCEPT_ENCODING = 'gzip, deflate, br, zstd';
+const ACCEPT_ENCODING = 'gzip, deflate, br, zstd';
 
 const ACCEPT = {
   html: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -41,7 +41,7 @@ async function decodeDeflate(buffer, options) {
 }
 
 // Applies `Content-Encoding` codings in reverse, as listed
-export async function decodeBody(buffer, encoding, maxBytes) {
+async function decodeBody(buffer, encoding, maxBytes) {
   const codings = encoding.split(',').map(coding => coding.trim().toLowerCase()).filter(coding => coding && coding !== 'identity');
   let body = buffer;
   for (const coding of codings.reverse()) {

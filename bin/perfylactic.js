@@ -16,8 +16,10 @@ function fail(message) {
   process.exit(1);
 }
 
-// Only first-party findings count: third-party ones are outside the site’s control
+// A page responding with an error always fails; of the findings, only
+// first-party ones count, as third-party ones are outside the site’s control
 function failsOn(report, failOn) {
+  if (report.resources[0].error) return true;
   if (failOn === 'none') return false;
   const limit = SEVERITIES.indexOf(failOn);
   return report.findings.some(finding => finding.firstParty && SEVERITIES.indexOf(finding.severity) <= limit);
@@ -66,7 +68,7 @@ async function main() {
 }
 
 main().catch(err => {
-  if (err.setupFailed || err.inputError) fail(err.message);
+  if (err.inputError) fail(err.message);
   console.error(err);
   process.exit(1);
 });

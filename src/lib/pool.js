@@ -12,7 +12,7 @@ import { defaultMinifiers, minifyText } from './minify.js';
 export const POOL_MIN_SIZE = 32 * 1024;
 
 // `PERFYLACTIC_WORKERS` overrides the size; `0` or `1` minify on the main thread
-export function poolSize() {
+function poolSize() {
   const requested = Number.parseInt(process.env.PERFYLACTIC_WORKERS ?? '', 10);
   if (Number.isInteger(requested) && requested >= 0) return requested > 1 ? requested : 0;
   return Math.min(Math.max(availableParallelism() - 1, 0), 8);

@@ -2,7 +2,7 @@
 // only loaded by developer tools (but expose the original source)
 
 import { formatBytes } from '../lib/format.js';
-import { resolveURL } from '../lib/urls.js';
+import { isFirstParty, resolveURL } from '../lib/urls.js';
 
 const RE_SOURCE_MAP = /[#@]\s*sourceMappingURL\s*=\s*([^\s*'"]+)/g;
 
@@ -27,9 +27,10 @@ export default {
       };
     }
 
+    const { options, page } = context;
     // Inline code takes the page’s URL after redirects
-    const url = resolveURL(reference, resource.inline ? context.page.urlFinal : resource.urlFinal);
-    if (!url) return;
+    const url = resolveURL(reference, resource.inline ? page.urlFinal : resource.urlFinal);
+    if (!url || (!options.thirdParty && !isFirstParty(url, page.urlFinal, options.firstPartyHosts))) return;
     const result = await context.fetch(url);
     if (result.error || result.status >= 400) {
       return {

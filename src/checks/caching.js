@@ -3,7 +3,7 @@
 import { formatDuration } from '../lib/format.js';
 import { isVersioned } from '../lib/urls.js';
 
-export function parseCacheControl(header = '') {
+function parseCacheControl(header = '') {
   const directives = {};
   for (const part of header.split(',')) {
     const [name, value] = part.trim().split('=');

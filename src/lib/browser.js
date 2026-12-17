@@ -2,6 +2,8 @@
 // requests—including what scripts load, only the CSS images and fonts in use,
 // and the `srcset` candidates picked for the viewport
 
+import { inputError } from './errors.js';
+
 export const VIEWPORT_DEFAULT = { width: 1350, height: 940, deviceScaleFactor: 1 };
 
 // Playwright resource types, as resource kinds
@@ -17,13 +19,6 @@ const HINTS = {
 
 // Requests that aren’t resources of the page
 const IGNORED_TYPES = new Set(['eventsource', 'websocket', 'ping', 'cspreport']);
-
-// Marks a failure as caused by the input or setup rather than by a bug
-function inputError(message) {
-  const err = new Error(message);
-  err.inputError = true;
-  return err;
-}
 
 async function loadChromium() {
   for (const name of ['playwright-core', 'playwright']) {

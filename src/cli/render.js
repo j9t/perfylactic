@@ -107,7 +107,7 @@ function renderResources(report, log) {
       KIND_LABELS[resource.kind] ?? resource.kind,
       bytes ? formatBytes(bytes.transfer) : '–',
       bytes ? formatBytes(bytes.decoded) : '–',
-      resource.error ? 'failed' : resource.encoding ?? 'none',
+      resource.sameAs ? 'redirect' : resource.error ? 'failed' : resource.encoding ?? 'none',
       bytes?.potential ? formatBytes(bytes.potential) : '–',
       displayURL(resource.url, report.urlFinal),
     ]);

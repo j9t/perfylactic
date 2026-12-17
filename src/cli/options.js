@@ -8,8 +8,9 @@ import { parseArgs } from 'node:util';
 import { builtInChecks } from '../checks/index.js';
 import { parseViewport } from '../lib/browser.js';
 import { ENCODINGS } from '../lib/compress.js';
+import { inputError } from '../lib/errors.js';
 
-export const FAIL_ON = ['error', 'warning', 'notice', 'none'];
+const FAIL_ON = ['error', 'warning', 'notice', 'none'];
 
 const OPTIONS_CONFIG = {
   json: { type: 'boolean', short: 'j', default: false },
@@ -72,13 +73,6 @@ General:
 Checks (all run by default):
 ${builtInChecks.map(check => `  ${check.id.padEnd(14)} ${check.description}`).join('\n')}`;
 
-// Marks a failure as the user’s to fix rather than a bug
-export function setupError(message) {
-  const err = new Error(message);
-  err.setupFailed = true;
-  return err;
-}
-
 // A single-dash spelling of a long option (`-json`) would otherwise parse as
 // a bundle of short flags and run with settings nobody asked for
 function findMisspelledLongOption(argv) {
@@ -92,12 +86,12 @@ function findMisspelledLongOption(argv) {
 
 export function parseCliArgs(argv) {
   const misspelled = findMisspelledLongOption(argv);
-  if (misspelled) throw setupError(`Unknown option \`${misspelled.arg}\`. Did you mean \`--${misspelled.name}\`?`);
+  if (misspelled) throw inputError(`Unknown option \`${misspelled.arg}\`. Did you mean \`--${misspelled.name}\`?`);
 
   try {
     return parseArgs({ args: argv, options: OPTIONS_CONFIG, allowPositionals: true, strict: true });
   } catch (err) {
-    throw setupError(err.message);
+    throw inputError(err.message);
   }
 }
 
@@ -109,7 +103,7 @@ export async function loadConfig(pathConfig) {
     const { default: config = {} } = await import(pathToFileURL(pathResolved).href);
     return config;
   } catch (err) {
-    throw setupError(`Could not load config file ${pathResolved}: ${err.message}`);
+    throw inputError(`Could not load config file ${pathResolved}: ${err.message}`);
   }
 }
 
@@ -117,7 +111,7 @@ function parseNumber(value, flag, { min = 0, integer = false } = {}) {
   if (value == null) return undefined;
   const number = Number(value);
   if (!Number.isFinite(number) || number < min || (integer && !Number.isInteger(number))) {
-    throw setupError(`\`${flag}\` needs ${integer ? 'an integer' : 'a number'} of at least ${min}, not \`${value}\``);
+    throw inputError(`\`${flag}\` needs ${integer ? 'an integer' : 'a number'} of at least ${min}, not \`${value}\``);
   }
   return number;
 }
@@ -126,7 +120,7 @@ function parseHeaders(values) {
   const headers = {};
   for (const value of values) {
     const separator = value.indexOf(':');
-    if (separator < 1) throw setupError(`\`--header\` needs \`Name: value\`, not \`${value}\``);
+    if (separator < 1) throw inputError(`\`--header\` needs \`Name: value\`, not \`${value}\``);
     headers[value.slice(0, separator).trim()] = value.slice(separator + 1).trim();
   }
   return headers;
@@ -142,14 +136,14 @@ export function normalizeTarget(target) {
 export function buildRunSettings(values, config) {
   const { failOn: failOnConfig, ...configOptions } = config;
   const failOn = values['fail-on'] ?? failOnConfig ?? 'error';
-  if (!FAIL_ON.includes(failOn)) throw setupError(`\`--fail-on\` takes ${FAIL_ON.map(level => `\`${level}\``).join(', ')}, not \`${failOn}\``);
+  if (!FAIL_ON.includes(failOn)) throw inputError(`\`--fail-on\` takes ${FAIL_ON.map(level => `\`${level}\``).join(', ')}, not \`${failOn}\``);
 
   const encoding = values.encoding ?? configOptions.referenceEncoding;
-  if (encoding && !ENCODINGS.includes(encoding)) throw setupError(`\`--encoding\` takes ${ENCODINGS.map(name => `\`${name}\``).join(', ')}, not \`${encoding}\``);
+  if (encoding && !ENCODINGS.includes(encoding)) throw inputError(`\`--encoding\` takes ${ENCODINGS.map(name => `\`${name}\``).join(', ')}, not \`${encoding}\``);
 
   const timeout = parseNumber(values.timeout, '--timeout', { min: 1 });
   const viewport = values.viewport != null ? parseViewport(values.viewport) : undefined;
-  if (viewport === null) throw setupError(`\`--viewport\` needs \`<width>x<height>\` or \`<width>x<height>@<pixel ratio>\`, not \`${values.viewport}\``);
+  if (viewport === null) throw inputError(`\`--viewport\` needs \`<width>x<height>\` or \`<width>x<height>@<pixel ratio>\`, not \`${values.viewport}\``);
   const minSavings = parseNumber(values['min-savings'], '--min-savings');
 
   const options = {

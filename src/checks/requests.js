@@ -1,7 +1,7 @@
 // Resources that fail to load, or load only after redirects
 
 import { plural } from '../lib/format.js';
-import { isConditional } from '../lib/references.js';
+import { isConditional, isDefaultFavicon } from '../lib/references.js';
 
 export default {
   id: 'requests',
@@ -11,7 +11,12 @@ export default {
     const findings = [];
     const via = resource.referrers[0]?.via;
 
-    if (resource.error) {
+    if (resource.error && isDefaultFavicon(resource)) {
+      findings.push({
+        severity: 'warning',
+        message: `Failed to load: ${resource.error}; browsers request it when a page names no icon, which \`<link rel=icon href="data:,">\` prevents`,
+      });
+    } else if (resource.error) {
       // A CSS reference may belong to a rule no page uses
       const conditional = isConditional(resource);
       findings.push({
