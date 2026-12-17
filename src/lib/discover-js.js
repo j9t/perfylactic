@@ -19,6 +19,15 @@ export function discoverModuleImports(text) {
 
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
+// Browsers reject the whole map if it, its `imports`, its `scopes`, or any scope isn’t an object
+export function isValidImportMap(map) {
+  return isObject(map)
+    && (map.imports === undefined || isObject(map.imports))
+    && (map.scopes === undefined || (isObject(map.scopes) && Object.values(map.scopes).every(isObject)));
+}
+
+const SPECIAL_SCHEMES = /^(ftp|file|https?|wss?):/;
+
 function parseURL(value, base) {
   try {
     return new URL(value, base).href;
@@ -33,8 +42,8 @@ function parseURLLike(specifier, base) {
 }
 
 // A specifier map with keys normalized and invalid values as `null`, as browsers read it
-function normalizeMap(map, urlBase) {
-  const entries = Object.entries(isObject(map) ? map : {}).map(([key, value]) => {
+function normalizeMap(map = {}, urlBase) {
+  const entries = Object.entries(map).map(([key, value]) => {
     let address = typeof value === 'string' ? parseURLLike(value, urlBase) : null;
     if (key.endsWith('/') && !address?.endsWith('/')) address = null;
     return [parseURLLike(key, urlBase) ?? key, address];
@@ -49,9 +58,10 @@ function normalizeImportMap(importMap) {
     const { imports, scopes, urlBase } = importMap;
     normalized.set(importMap, {
       imports: normalizeMap(imports, urlBase),
-      scopes: Object.entries(isObject(scopes) ? scopes : {})
+      // By normalized URL, so a later scope replaces an earlier one for the same URL
+      scopes: [...new Map(Object.entries(scopes ?? {})
         .map(([prefix, map]) => [parseURL(prefix, urlBase), normalizeMap(map, urlBase)])
-        .filter(([prefix]) => prefix)
+        .filter(([prefix]) => prefix))]
         .sort(([a], [b]) => (a < b ? 1 : -1)),
     });
   }
@@ -59,8 +69,10 @@ function normalizeImportMap(importMap) {
 }
 
 // A URL, `null` for a blocked or invalid mapping, `undefined` if the map doesn’t cover the specifier
-function matchMap(specifier, map) {
+function matchMap(specifier, map, asURL) {
   if (map.has(specifier)) return map.get(specifier);
+  // Only bare specifiers and special URLs (HTTP, file, …) match by prefix
+  if (asURL && !SPECIAL_SCHEMES.test(asURL)) return undefined;
   const prefix = [...map.keys()]
     .filter(key => key.endsWith('/') && specifier.startsWith(key))
     .sort((a, b) => b.length - a.length)[0];
@@ -83,14 +95,14 @@ export function resolveSpecifier(specifier, urlReferrer, importMap) {
   const asURL = parseURLLike(specifier, urlReferrer);
   const key = asURL ?? specifier;
 
-  if (isObject(importMap)) {
+  if (isValidImportMap(importMap)) {
     const { imports, scopes } = normalizeImportMap(importMap);
     for (const [prefix, map] of scopes) {
       if (prefix !== urlReferrer && !(prefix.endsWith('/') && urlReferrer.startsWith(prefix))) continue;
-      const result = matchMap(key, map);
+      const result = matchMap(key, map, asURL);
       if (result !== undefined) return result;
     }
-    const result = matchMap(key, imports);
+    const result = matchMap(key, imports, asURL);
     if (result !== undefined) return result;
   }
   return asURL;

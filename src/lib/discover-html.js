@@ -5,6 +5,7 @@
 // preload’s `href`—while the others are returned as alternatives
 
 import { Parser } from 'htmlparser2';
+import { isValidImportMap } from './discover-js.js';
 import { parseSrcset } from './urls.js';
 
 const JS_TYPES = new Set(['', 'text/javascript', 'application/javascript', 'application/ecmascript', 'text/ecmascript', 'module']);
@@ -137,7 +138,7 @@ export function discoverHTML(html) {
         if (type === 'importmap' && !importMap) {
           try {
             const parsed = JSON.parse(text);
-            if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) importMap = parsed;
+            if (isValidImportMap(parsed)) importMap = parsed;
           } catch {
             // Browsers ignore an invalid import map, too
           }

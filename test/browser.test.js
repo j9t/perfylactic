@@ -91,11 +91,13 @@ describe('Browser mode', { skip: reasonSkip }, () => {
     const routes = {};
     const serverHeaders = await startServer(routes);
     Object.assign(routes, {
-      '/': { type: 'text/html', body: `<img src=/own.png alt=""><img src=${serverHeaders.originOther}/other.png alt=""><img src=/bounce.png alt="">` },
+      '/': { type: 'text/html', body: `<img src=/own.png alt=""><img src=${serverHeaders.originOther}/other.png alt=""><img src=/bounce.png alt=""><img src=/same.png alt="">` },
       '/own.png': image,
       '/other.png': image,
       '/bounce.png': { status: 302, headers: { location: `${serverHeaders.originOther}/landed.png` } },
       '/landed.png': image,
+      '/same.png': { status: 302, headers: { location: '/same-target.png' } },
+      '/same-target.png': image,
     });
     try {
       await analyze(`${serverHeaders.origin}/`, { browser: true, headers: { Authorization: 'Bearer secret' } });
@@ -103,7 +105,8 @@ describe('Browser mode', { skip: reasonSkip }, () => {
       const sent = serverHeaders.requests.filter(request => request.headers['sec-ch-ua']);
       const own = sent.filter(request => request.host === '127.0.0.1');
       const other = sent.filter(request => request.host === 'localhost');
-      assert.ok(own.length >= 3 && own.every(request => request.headers.authorization === 'Bearer secret'));
+      assert.ok(own.some(request => request.path === '/same-target.png'));
+      assert.ok(own.every(request => request.headers.authorization === 'Bearer secret'));
       assert.deepStrictEqual(other.map(request => request.path).sort(), ['/landed.png', '/other.png']);
       assert.ok(other.every(request => !request.headers.authorization));
     } finally {

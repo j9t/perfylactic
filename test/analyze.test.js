@@ -265,6 +265,12 @@ describe('`analyze()` options', () => {
     assert.strictEqual(report.findings.length, 0);
   });
 
+  test('Counts no savings of zero as significant, even with zero thresholds', async () => {
+    const check = { id: 'zero', page: ({ isSignificant }) => ({ message: `${isSignificant(0, 100)} ${isSignificant(1, 100)}` }) };
+    const report = await analyze(`${server.origin}/`, { checks: [check], only: ['zero'], thresholds: { minSavings: 0, minSavingsRatio: 0 } });
+    assert.strictEqual(report.findings[0].message, 'false true');
+  });
+
   test('Fails on invalid numeric options', async () => {
     for (const options of [{ concurrency: 0 }, { concurrency: -1 }, { concurrency: 1.5 }, { maxResources: 0 }, { maxBytes: Number.NaN }]) {
       await assert.rejects(analyze(`${server.origin}/`, options), /needs a positive integer/, JSON.stringify(options));

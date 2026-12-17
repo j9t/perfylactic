@@ -37,12 +37,12 @@ async function loadChromium() {
 }
 
 // The installed Chrome, else Playwright’s own Chromium if downloaded
-async function launch(chromium, options) {
+async function launch(chromium) {
   try {
-    return await chromium.launch({ channel: 'chrome', ...options });
+    return await chromium.launch({ channel: 'chrome' });
   } catch {
     try {
-      return await chromium.launch(options);
+      return await chromium.launch();
     } catch {
       throw inputError('Browser mode found no browser: install Chrome, or run `npx playwright install chromium`');
     }
@@ -60,10 +60,7 @@ export function parseViewport(value) {
 // The GET requests the page makes until the network is idle (or the
 // timeout is up), as `[{ url, hint, via }]`, in request order
 export async function observePage(url, { viewport = VIEWPORT_DEFAULT, userAgent, headers = {}, sendsHeaders = () => false, timeout = 30000 } = {}) {
-  const routing = Object.keys(headers).length > 0;
-  // Documents fulfilled from a route count as public, so Chrome would otherwise
-  // block what they load from local and private hosts
-  const browser = await launch(await loadChromium(), routing ? { args: ['--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests'] } : {});
+  const browser = await launch(await loadChromium());
   const requests = new Map();
 
   try {
@@ -72,18 +69,22 @@ export async function observePage(url, { viewport = VIEWPORT_DEFAULT, userAgent,
       deviceScaleFactor: viewport.deviceScaleFactor,
       userAgent,
     });
-    // Per request rather than `extraHTTPHeaders`, which would send them to every
-    // host; fetched here without following redirects, as Chrome would carry
-    // the headers along, so every hop gets checked anew
-    if (routing) {
-      await context.route('**/*', async route => {
-        const request = route.request();
-        if (!sendsHeaders(request.url())) return route.continue();
-        const response = await route.fetch({ headers: { ...request.headers(), ...headers }, maxRedirects: 0 });
-        return route.fulfill({ response });
-      });
-    }
     const page = await context.newPage();
+
+    // Per request rather than `extraHTTPHeaders`, which would send them to every
+    // host; via CDP rather than `route()`, which skips redirect hops and carries
+    // overrides along them, so every hop gets checked anew (cross-site frames
+    // running in their own process aren’t covered, and get none)
+    if (Object.keys(headers).length) {
+      const cdp = await context.newCDPSession(page);
+      cdp.on('Fetch.requestPaused', ({ requestId, request }) => {
+        const headersRequest = Object.fromEntries(Object.entries(request.headers).map(([name, value]) => [name.toLowerCase(), value]));
+        const headersSent = sendsHeaders(request.url) ? { ...headersRequest, ...headers } : headersRequest;
+        // Fails once the request is canceled or the browser closes, which leaves nothing to do
+        cdp.send('Fetch.continueRequest', { requestId, headers: Object.entries(headersSent).map(([name, value]) => ({ name, value: String(value) })) }).catch(() => {});
+      });
+      await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] });
+    }
 
     page.on('request', request => {
       const type = request.resourceType();

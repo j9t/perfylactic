@@ -73,7 +73,7 @@ Pass one or more URLs; `https://` is assumed where no scheme is given. Each page
 | `--viewport <size>` | Browser viewport as `<width>x<height>`, optionally `@<pixel ratio>`, e.g., `412x823@1.75` (default: `1350x940@1`; implies `--browser`) |
 | `--skip-third-party`, `-t` | Don’t fetch resources from other sites (they’re listed as skipped) |
 | `--first-party-host <host>`, `-p` | Treat this host as first-party, e.g., a CDN; `.example.net` includes subdomains (repeatable) |
-| `--header <header>`, `-H` | Send an additional request header to first-party hosts, e.g., `Cookie: consent=1` (repeatable) |
+| `--header <header>`, `-H` | Send an additional request header, e.g., `Cookie: consent=1`, to the URL’s first-party hosts only (repeatable; see [“Limitations”](#limitations)) |
 | `--user-agent <string>`, `-u` | Send this user agent instead of the default (Chrome’s, plus “Perfylactic”) |
 | `--concurrency <number>`, `-n` | Maximum parallel requests (default: 8) |
 | `--timeout <seconds>` | Time limit per request (default: 30) |
@@ -223,7 +223,7 @@ A finding takes a `message` and optionally a `severity` (`error`, `warning`—th
 | `body(resource)` | The decoded response body, as a `Buffer` |
 | `text(resource)` | The body as text (for text resources and inline code) |
 | `fetch(url)` | Fetches a URL with the run’s client; resolves to `{ status, headers, body, … }` or `{ error }` |
-| `isSignificant(savings, whole)` | Whether savings clear both minimum thresholds |
+| `isSignificant(savings, whole)` | Whether savings are positive and clear both minimum thresholds |
 
 The built-in checks follow the same contract—see `src/checks/` for examples. A check that throws doesn’t end the run; its error is reported under `checkErrors`.
 
@@ -291,7 +291,7 @@ By default, Perfylactic analyzes what a page references, not what a browser ends
 
 Either way:
 
-* **Servers may treat Perfylactic differently.** Some block automated requests, or vary what they serve by user agent or cookie; `--header` and `--user-agent` help where servers allow it. As headers may carry credentials, Perfylactic sends them only to first-party hosts (see `--first-party-host`), also when following redirects, and never from an HTTPS page to plain HTTP.
+* **Servers may treat Perfylactic differently.** Some block automated requests, or vary what they serve by user agent or cookie; `--header` and `--user-agent` help where servers allow it. As headers may carry credentials, Perfylactic sends them only to hosts that are first-party to the URL as given, checking every request, redirects included. Unlike for findings, which count as first-party by the page’s final URL, a page that redirects to another site doesn’t take headers along—name that site’s host with `--first-party-host` for it to get them. If the URL given is HTTPS, headers never go over plain HTTP.
 * **Measuring takes time.** Minifying every resource adds up: Most pages take a few seconds at most, but pages with megabytes of JavaScript can take several seconds more.
 
 ## Working on Perfylactic

@@ -104,8 +104,8 @@ describe('`discoverHTML()`', () => {
     assert.deepStrictEqual(importMap, { imports: { lib: '/lib/index.js' } });
   });
 
-  test('Ignores an import map that isn’t a JSON object', () => {
-    for (const text of ['["lib"]', '"lib"', 'null', '{lib}']) {
+  test('Ignores an import map that isn’t a JSON object, or whose `imports` or `scopes` aren’t', () => {
+    for (const text of ['["lib"]', '"lib"', 'null', '{lib}', '{"imports":[]}', '{"scopes":"x"}', '{"imports":{"a":"/a.js"},"scopes":{"/x/":"nope"}}']) {
       assert.strictEqual(discoverHTML(`<script type=importmap>${text}</script>`).importMap, null, text);
     }
   });
@@ -188,6 +188,18 @@ describe('`resolveSpecifier()`', () => {
     assert.strictEqual(resolveSpecifier('lib', 'https://example.com/js/main.js', map), 'https://example.com/vendor/lib.js');
   });
 
+  test('Lets a later scope replace an earlier one for the same URL', () => {
+    const map = { scopes: { '/legacy/': { lib: '/v1.js' }, 'legacy/': { lib: '/v2.js' } }, urlBase: 'https://example.com/' };
+    assert.strictEqual(resolveSpecifier('lib', 'https://example.com/legacy/a.js', map), 'https://example.com/v2.js');
+  });
+
+  test('Matches prefixes only for bare specifiers and special URLs', () => {
+    const map = { imports: { 'data:text/': '/prefix/', 'data:text/javascript,1': '/one.js', 'https://cdn.example/': '/cdn/' }, urlBase: 'https://example.com/' };
+    assert.strictEqual(resolveSpecifier('data:text/javascript,2', 'https://example.com/', map), 'data:text/javascript,2');
+    assert.strictEqual(resolveSpecifier('data:text/javascript,1', 'https://example.com/', map), 'https://example.com/one.js');
+    assert.strictEqual(resolveSpecifier('https://cdn.example/x.js', 'https://example.com/', map), 'https://example.com/cdn/x.js');
+  });
+
   test('Returns `null` for invalid or blocked mappings, without throwing', () => {
     const urlBase = 'https://example.com/';
     assert.strictEqual(resolveSpecifier('lib', urlBase, { imports: { lib: null }, urlBase }), null);
@@ -198,6 +210,8 @@ describe('`resolveSpecifier()`', () => {
     for (const map of [{ imports: 'lib' }, { imports: [] }, { scopes: { '/': null } }, null, 'map']) {
       assert.strictEqual(resolveSpecifier('lib', urlBase, map && { ...map, urlBase }), null, JSON.stringify(map));
     }
+    // An invalid scope invalidates the whole map, its valid `imports` included
+    assert.strictEqual(resolveSpecifier('lib', urlBase, { imports: { lib: '/lib.js' }, scopes: { '/x/': 'nope' }, urlBase }), null);
     // A blocked mapping doesn’t fall back to a less specific one
     assert.strictEqual(resolveSpecifier('lib', 'https://example.com/a/b.js', { imports: { lib: '/lib.js' }, scopes: { '/a/': { lib: null } }, urlBase }), null);
   });

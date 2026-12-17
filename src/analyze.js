@@ -363,7 +363,7 @@ export async function analyze(url, options = {}) {
       body: resource => bodies.get(resource),
       text: resource => texts.get(resource),
       fetch: (target, fetchOptions) => client.get(target, fetchOptions),
-      isSignificant: (savings, whole) => savings >= settings.thresholds.minSavings && savings >= whole * settings.thresholds.minSavingsRatio,
+      isSignificant: (savings, whole) => savings > 0 && savings >= settings.thresholds.minSavings && savings >= whole * settings.thresholds.minSavingsRatio,
     };
 
     const record = (check, raw, resource) => {

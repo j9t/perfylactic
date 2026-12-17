@@ -58,7 +58,7 @@ Requests:
       --viewport <size>          Browser viewport as \`<width>x<height>\`, optionally \`@<pixel ratio>\`, e.g., \`412x823@1.75\` (default: 1350x940@1; implies \`--browser\`)
   -t, --skip-third-party         Don’t fetch resources from other sites (they’re listed as skipped)
   -p, --first-party-host <host>  Treat this host as first-party, e.g., a CDN; \`.example.net\` includes subdomains (repeatable)
-  -H, --header <header>          Send an additional request header to first-party hosts, e.g., \`Cookie: consent=1\` (repeatable)
+  -H, --header <header>          Send an additional request header, e.g., \`Cookie: consent=1\`, to the URL’s first-party hosts only (repeatable)
   -u, --user-agent <string>      Send this user agent instead of the default (Chrome’s, plus “Perfylactic”)
   -n, --concurrency <number>     Maximum parallel requests (default: 8)
       --timeout <seconds>        Time limit per request (default: 30)
