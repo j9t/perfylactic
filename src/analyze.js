@@ -377,7 +377,7 @@ export async function analyze(url, options = {}) {
           severity,
           url: item.url ?? target?.url ?? urlPage,
           ...(target?.label && { label: target.label }),
-          firstParty: target?.firstParty ?? item.firstParty ?? true,
+          firstParty: target?.firstParty ?? item.firstParty ?? (item.url ? isFirstParty(item.url, urlSite, settings.firstPartyHosts) : true),
           message: item.message,
           ...(item.savings > 0 && { savings: Math.round(item.savings) }),
           ...(item.details && { details: item.details }),

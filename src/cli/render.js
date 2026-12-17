@@ -37,8 +37,6 @@ const KIND_NAMES = {
 
 const SEVERITY_STYLES = { error: 'red', warning: 'yellow', notice: 'cyan' };
 
-const SEVERITY_NOUNS = { error: 'error', warning: 'warning', notice: 'notice' };
-
 function table(rows, { alignRight = [] } = {}) {
   const widths = rows[0].map((_, column) => Math.max(...rows.map(row => row[column].length)));
   return rows.map(row => row
@@ -69,7 +67,7 @@ function findingCounts(findings) {
     .map(severity => [severity, findings.filter(finding => finding.severity === severity).length])
     .filter(([, count]) => count);
   if (!counts.length) return 'no findings';
-  return counts.map(([severity, count]) => styleText(SEVERITY_STYLES[severity], plural(count, SEVERITY_NOUNS[severity]))).join(', ');
+  return counts.map(([severity, count]) => styleText(SEVERITY_STYLES[severity], plural(count, severity))).join(', ');
 }
 
 function groupFindings(findings) {

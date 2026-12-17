@@ -242,6 +242,18 @@ describe('`analyze()` options', () => {
     assert.deepStrictEqual(report.checkErrors, [{ check: 'broken', message: 'Oops' }]);
   });
 
+  test('Judges page-check findings naming a URL by that URL’s party', async () => {
+    const check = {
+      id: 'urls',
+      page: () => [
+        { message: 'Elsewhere', url: `${server.originOther}/x.js` },
+        { message: 'Here', url: `${server.origin}/x.js` },
+      ],
+    };
+    const report = await analyze(`${server.origin}/`, { checks: [check], only: ['urls'] });
+    assert.deepStrictEqual(report.findings.map(finding => [finding.message, finding.firstParty]), [['Elsewhere', false], ['Here', true]]);
+  });
+
   test('Keeps a check’s findings for other resources when it fails on one', async () => {
     const check = {
       id: 'picky',
@@ -325,6 +337,17 @@ describe('`analyze()` options', () => {
     const report = await analyze(`${server.origin}/maps`);
     const paths = report.resources.filter(resource => !resource.inline).map(resource => resource.url.replace(server.origin, ''));
     assert.ok(paths.includes('/app.js') && paths.includes('/lib.js'), paths.join(', '));
+  });
+
+  test('Resolves inline source maps against the page’s final URL', async () => {
+    Object.assign(routes, {
+      '/moved': { status: 301, headers: { location: '/en/' } },
+      '/en/': { body: '<script>console.log(1);\n//# sourceMappingURL=inline.js.map\n</script>', type: 'text/html' },
+      '/en/inline.js.map': { body: '{"version":3}', type: 'application/json' },
+    });
+    const report = await analyze(`${server.origin}/moved`, { only: ['source-maps'] });
+    assert.deepStrictEqual(report.findings.map(finding => finding.details.sourceMap), [`${server.origin}/en/inline.js.map`]);
+    assert.match(report.findings[0].message, /Source map is public/);
   });
 
   test('Skips third-party resources when asked to', async () => {

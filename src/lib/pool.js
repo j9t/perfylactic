@@ -45,9 +45,10 @@ export function createPool(size = poolSize()) {
       job.resolve(result);
       dispatch();
     });
-    // A worker that dies takes its jobs with it; those fall back to the main thread
+    // A worker that dies fails its jobs, which then count as not minifiable
     worker.on('error', err => {
       workers.splice(workers.indexOf(worker), 1);
+      if (idle.includes(worker)) idle.splice(idle.indexOf(worker), 1);
       for (const [id, job] of jobs) {
         if (job.worker !== worker) continue;
         jobs.delete(id);

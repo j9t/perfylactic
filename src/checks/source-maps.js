@@ -27,7 +27,8 @@ export default {
       };
     }
 
-    const url = resolveURL(reference, resource.urlFinal ?? resource.url);
+    // Inline code takes the page’s URL after redirects
+    const url = resolveURL(reference, resource.inline ? context.page.urlFinal : resource.urlFinal);
     if (!url) return;
     const result = await context.fetch(url);
     if (result.error || result.status >= 400) {
