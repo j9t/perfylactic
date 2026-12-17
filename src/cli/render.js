@@ -62,11 +62,21 @@ function renderSummaryTable(summary) {
   return lines;
 }
 
-function findingCounts(findings) {
+// Savings can remain without findings, as each finding has to clear both minimums
+function noFindings({ summary, thresholds }) {
+  const minimums = [
+    thresholds.minSavings && formatBytes(thresholds.minSavings, { trim: true }),
+    thresholds.minSavingsRatio && `${+(thresholds.minSavingsRatio * 100).toFixed(2)}%`,
+  ].filter(Boolean);
+  if (!summary.potential || !minimums.length) return 'no findings';
+  return `no findings above ${minimums.join(' and ')} savings (adjust with \`--min-savings\`)`;
+}
+
+function findingCounts(findings, report) {
   const counts = SEVERITIES
     .map(severity => [severity, findings.filter(finding => finding.severity === severity).length])
     .filter(([, count]) => count);
-  if (!counts.length) return 'no findings';
+  if (!counts.length) return report ? noFindings(report) : 'no findings';
   return counts.map(([severity, count]) => styleText(SEVERITY_STYLES[severity], plural(count, severity))).join(', ');
 }
 
@@ -95,8 +105,8 @@ function renderGroups(groups, report, log) {
       const severity = styleText(SEVERITY_STYLES[finding.severity], finding.severity.padEnd(width));
       log(`  ${severity}  ${styleText('dim', finding.check.padEnd(widthCheck))}  ${finding.message}`);
     }
-    log('');
   }
+  log('');
 }
 
 function renderResources(report, log) {
@@ -179,5 +189,5 @@ export function renderReport(report, { resources = false, quiet = false } = {}, 
   }
 
   const potential = summary.potential ? `, potential savings of ${formatBytes(summary.potential)} (${formatPercent(summary.potential, summary.transfer)} of ${formatBytes(summary.transfer)})` : '';
-  log(`${styleText('bold', 'Summary:')} ${findingCounts(firstParty)}${others.length ? ` (plus ${findingCounts(others)} for third-party resources)` : ''}${potential}`);
+  log(`${styleText('bold', 'Summary:')} ${findingCounts(firstParty, report)}${others.length ? ` (plus ${findingCounts(others)} for third-party resources)` : ''}${potential}`);
 }

@@ -51,7 +51,7 @@ Checks:
   -o, --only <check>             Run only this check (repeatable)
   -s, --skip <check>             Skip this check (repeatable)
   -f, --fail-on <severity>       Exit with status 1 on first-party findings of this severity or worse: error (default), warning, notice, or none
-  -m, --min-savings <bytes>      Ignore savings smaller than this (default: 1024)
+  -m, --min-savings <minimum>    Ignore savings per resource below this many bytes, this percentage, or both, e.g., \`512\`, \`1%\`, or \`512,1%\` (default: 1024,2%)
   -e, --encoding <encoding>      Encoding to measure potential savings with: br (default), zstd, or gzip
 
 Requests:
@@ -126,6 +126,22 @@ function parseHeaders(values) {
   return headers;
 }
 
+// `512`, `1%`, or `512,1%`: a byte minimum, a share of the resource, or both
+function parseMinSavings(value) {
+  if (value == null) return {};
+  const thresholds = {};
+  for (const part of value.split(',')) {
+    const match = part.trim().match(/^(\d+(?:\.\d+)?)(%?)$/);
+    const number = Number(match?.[1]);
+    if (!match || (match[2] && number > 100) || (!match[2] && !Number.isInteger(number))) {
+      throw inputError(`\`--min-savings\` takes bytes, a percentage, or both, e.g., \`512\`, \`1%\`, or \`512,1%\`, not \`${value}\``);
+    }
+    if (match[2]) thresholds.minSavingsRatio = number / 100;
+    else thresholds.minSavings = number;
+  }
+  return thresholds;
+}
+
 // Page URLs as typed: `example.com` means `https://example.com/`
 export function normalizeTarget(target) {
   return /^[a-z][a-z0-9+.-]*:\/\//i.test(target) ? target : `https://${target}`;
@@ -144,7 +160,6 @@ export function buildRunSettings(values, config) {
   const timeout = parseNumber(values.timeout, '--timeout', { min: 1 });
   const viewport = values.viewport != null ? parseViewport(values.viewport) : undefined;
   if (viewport === null) throw inputError(`\`--viewport\` needs \`<width>x<height>\` or \`<width>x<height>@<pixel ratio>\`, not \`${values.viewport}\``);
-  const minSavings = parseNumber(values['min-savings'], '--min-savings');
 
   const options = {
     ...configOptions,
@@ -152,7 +167,7 @@ export function buildRunSettings(values, config) {
     skip: [...(configOptions.skip ?? []), ...values.skip],
     firstPartyHosts: [...(configOptions.firstPartyHosts ?? []), ...values['first-party-host']],
     headers: { ...configOptions.headers, ...parseHeaders(values.header) },
-    thresholds: { ...configOptions.thresholds, ...(minSavings != null && { minSavings }) },
+    thresholds: { ...configOptions.thresholds, ...parseMinSavings(values['min-savings']) },
     ...(encoding && { referenceEncoding: encoding }),
     ...((values.browser || viewport) && { browser: true }),
     ...(viewport && { viewport }),

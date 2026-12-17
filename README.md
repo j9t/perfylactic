@@ -27,20 +27,16 @@ Includes 1 resource (50 B) referenced only from CSS (loaded only where pages use
 /favicon.ico (image)
   error    compression   Served uncompressed (15.0 kB); compressing with Brotli would save 15.0 kB (99.9%)
   warning  caching       No `Cache-Control: max-age`, `Expires`, or validators—browsers may not cache it at all
-
 /media/team.jpg (image)
   warning  images        Carries 12.0 kB (99.9%) of metadata (Exif, XMP, comments, and the like); keep orientation and color profile when stripping it
   notice   images        Served as JPEG (12.0 kB) although the request accepted AVIF and WebP, which are typically 25–50% smaller
-
 /js/app.4f9c2a1e.js (JS)
   warning  minification  Minifying would save 31.9 kB (38.4%) uncompressed, or 5.7 kB (38.3%) with Brotli
   warning  caching       URL looks fingerprinted, but is cached for only 10 minutes; consider `Cache-Control: max-age=31536000, immutable`
   notice   compression   Served with Brotli at a lower level (18.0 kB); level 5, a common default, would save 3.0 kB (16.7%)
-
 /css/default.css (CSS)
   warning  minification  Minifying would save 14.7 kB (42.0%) uncompressed, or 3.9 kB (40.6%) with Brotli
   notice   compression   Served with Brotli at a lower level (11.7 kB); level 5, a common default, would save 2.2 kB (18.8%)
-
 / <style>, line 6 (CSS)
   notice   minification  Minifying would save 4.6 kB (65.4%) uncompressed; part of the page’s figures
 
@@ -67,7 +63,7 @@ Pass one or more URLs; `https://` is assumed where no scheme is given. Each page
 | `--only <check>`, `-o` | Run only this check (repeatable) |
 | `--skip <check>`, `-s` | Skip this check (repeatable) |
 | `--fail-on <severity>`, `-f` | Exit with status 1 on first-party findings of this severity or worse: `error` (default), `warning`, `notice`, or `none` |
-| `--min-savings <bytes>`, `-m` | Ignore savings smaller than this (default: 1,024) |
+| `--min-savings <minimum>`, `-m` | Ignore savings per resource below this many bytes, this percentage, or both, e.g., `512`, `1%`, or `512,1%` (default: `1024,2%`) |
 | `--encoding <encoding>`, `-e` | Encoding to measure potential savings with: `br` (default), `zstd`, or `gzip` |
 | `--browser`, `-b` | Load the page in headless Chrome to see what it actually requests (see [browser mode](#browser-mode)) |
 | `--viewport <size>` | Browser viewport as `<width>x<height>`, optionally `@<pixel ratio>`, e.g., `412x823@1.75` (default: `1350x940@1`; implies `--browser`) |
@@ -174,6 +170,7 @@ console.log(report.summary.potential, report.findings);
   referenceEncoding,
   mode,               // `static` or `browser`
   viewport,           // in browser mode
+  thresholds,         // the thresholds used, defaults included
   summary,            // totals: `resources`, `transfer`, `decoded`, `potential`, `failed`, `skipped`,
                       // `firstParty`, `thirdParty`, `conditional`, `kinds`, and finding counts
   findings,           // [{ check, severity, url, label, firstParty, message, savings, details }, …]
@@ -258,6 +255,8 @@ Custom minifiers run on the main thread, as functions can’t be passed to worke
 | `source-maps` | Source maps embedded in CSS or JS (which every visitor downloads), and referenced ones that are public or missing |
 | `protocol` | Origins that serve over plain HTTP, or over HTTP/1.1 only (checked via TLS ALPN) |
 
+Findings are meant to be worth acting on. Savings from compression, minification, and image metadata are flagged when they reach 1 kB and 2% of the resource (adjustable with `--min-savings`); that keeps already-optimized files quiet, as tools never agree on them exactly. What costs every visit—missing caching, redirects, failed requests, legacy font formats—is flagged at any size. The summary’s potential savings count everything, as small savings can add up.
+
 Severities: An **error** is something to fix (like uncompressed text), a **warning** something likely worth fixing, a **notice** something to know or consider (like a compression level below a common default, which may be a deliberate trade for CPU).
 
 ## How It Works
@@ -270,7 +269,7 @@ Perfylactic:
 
 3. …**measures** every text resource: its size as text, minified, and compressed at a common default level of the reference encoding—Brotli at level 5 (Apache’s default), Zstandard at level 3 (the library’s), Gzip at level 6 (zlib’s and Apache’s). Precompressing static files at higher levels (like Brotli at level 11) can save another 5–15%, which Perfylactic doesn’t count. Minification uses [HTML Minifier](https://github.com/j9t/html-minifier) (`comprehensive` preset) for HTML, [Lightning CSS](https://lightningcss.dev/) for CSS, [Terser](https://terser.org/) for JavaScript, and [SVGO](https://svgo.dev/) for SVG. Identical content is measured once.
 
-4. …**computes** each resource’s potential savings as its transfer size minus the smallest size measured—minified and compressed, compressed only, or, where compression doesn’t help, uncompressed. The summary adds these up; what other checks find (image metadata, duplicate downloads) overlaps with them, so it’s stated with those findings only.
+4. …**computes** each resource’s potential savings as its transfer size minus the smallest size measured—minified and compressed, compressed only, or, where compression doesn’t help, uncompressed. Findings need savings that clear both minimums per resource (see `--min-savings`); the summary adds up all savings. What other checks find (image metadata, duplicate downloads) overlaps with these figures, so it’s stated with those findings only.
 
 5. …**runs the checks** on the measured resources.
 

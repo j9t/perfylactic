@@ -5,13 +5,16 @@ export function plural(count, singular, pluralForm = `${singular}s`) {
   return `${count.toLocaleString('en-US')} ${count === 1 ? singular : pluralForm}`;
 }
 
-// Decimal units, as browser dev tools use them
-export function formatBytes(bytes) {
+// Decimal units, as browser dev tools use them; `trim` drops trailing zeros
+// where figures don’t line up in columns
+export function formatBytes(bytes, { trim = false } = {}) {
   const abs = Math.abs(bytes);
-  if (abs < 1000) return `${bytes} B`;
-  if (abs < 1000 ** 2) return `${(bytes / 1000).toFixed(1)} kB`;
-  if (abs < 1000 ** 3) return `${(bytes / 1000 ** 2).toFixed(2)} MB`;
-  return `${(bytes / 1000 ** 3).toFixed(2)} GB`;
+  const [value, unit, digits] = abs < 1000 ? [bytes, 'B', 0]
+    : abs < 1000 ** 2 ? [bytes / 1000, 'kB', 1]
+      : abs < 1000 ** 3 ? [bytes / 1000 ** 2, 'MB', 2]
+        : [bytes / 1000 ** 3, 'GB', 2];
+  const fixed = value.toFixed(digits);
+  return `${trim ? Number(fixed) : fixed} ${unit}`;
 }
 
 export function formatPercent(part, whole) {

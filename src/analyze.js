@@ -442,6 +442,7 @@ export async function analyze(url, options = {}) {
       referenceEncoding: ref,
       mode: settings.browser ? 'browser' : 'static',
       ...(settings.browser && { viewport: settings.viewport }),
+      thresholds: settings.thresholds,
       summary: summarize(resources, skipped, findings),
       findings,
       resources,

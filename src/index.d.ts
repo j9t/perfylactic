@@ -99,6 +99,7 @@ export interface Report {
   referenceEncoding: Encoding;
   mode: 'static' | 'browser';
   viewport?: Viewport;
+  thresholds: Thresholds;
   summary: Summary;
   findings: Finding[];
   resources: Resource[];
