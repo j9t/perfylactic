@@ -25,7 +25,7 @@ export function discoverHTML(html) {
   const inline = [];
   const styleAttributes = [];
   let base = null;
-  let importMap = null;
+  const importMaps = [];
   let templateDepth = 0;
   let svgDepth = 0;
   let svgStart = 0;
@@ -135,10 +135,10 @@ export function discoverHTML(html) {
         inline.push({ kind: 'js', label: type === 'module' ? '<script type=module>' : '<script>', line, text, module: type === 'module' });
       } else if (JSON_TYPES.has(type)) {
         inline.push({ kind: 'json', label: `<script type=${type}>`, line, text });
-        if (type === 'importmap' && !importMap) {
+        if (type === 'importmap') {
           try {
             const parsed = JSON.parse(text);
-            if (isValidImportMap(parsed)) importMap = parsed;
+            if (isValidImportMap(parsed)) importMaps.push(parsed);
           } catch {
             // Browsers ignore an invalid import map, too
           }
@@ -159,5 +159,5 @@ export function discoverHTML(html) {
     });
   }
 
-  return { references, inline, base, importMap };
+  return { references, inline, base, importMaps };
 }

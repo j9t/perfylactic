@@ -313,6 +313,20 @@ describe('`analyze()` options', () => {
     await assert.rejects(analyze(`${server.origin}/`, { referenceEncoding: 'lzma' }), /Unknown reference encoding/);
   });
 
+  test('Follows module imports through every import map', async () => {
+    Object.assign(routes, {
+      '/maps': {
+        body: '<script type=importmap>{"imports":{"app":"/app.js"}}</script><script type=importmap>{"imports":{"lib":"/lib.js"}}</script><script type=module>import "app"; import "lib";</script>',
+        type: 'text/html',
+      },
+      '/app.js': { body: 'export const app = 1;', type: 'text/javascript' },
+      '/lib.js': { body: 'export const lib = 1;', type: 'text/javascript' },
+    });
+    const report = await analyze(`${server.origin}/maps`);
+    const paths = report.resources.filter(resource => !resource.inline).map(resource => resource.url.replace(server.origin, ''));
+    assert.ok(paths.includes('/app.js') && paths.includes('/lib.js'), paths.join(', '));
+  });
+
   test('Skips third-party resources when asked to', async () => {
     const serverOther = await startServer({});
     Object.assign(routes, { '/third': { body: `<script src=${serverOther.originOther}/x.js></script>`, type: 'text/html' } });

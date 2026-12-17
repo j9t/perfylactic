@@ -68,6 +68,32 @@ function normalizeImportMap(importMap) {
   return normalized.get(importMap);
 }
 
+// One import map from several, as browsers merge them: a specifier an earlier
+// map (or the same scope of it) defines keeps its rule; unlike browsers, which
+// also drop rules for modules resolved before a map was parsed, this assumes
+// every map comes before the modules using it
+export function mergeImportMaps(maps, urlBase) {
+  const imports = new Map();
+  const scopes = new Map();
+  const addNew = (target, source) => {
+    for (const [key, address] of source) if (!target.has(key)) target.set(key, address);
+  };
+  for (const map of maps) {
+    const normalizedMap = normalizeImportMap({ ...map, urlBase });
+    addNew(imports, normalizedMap.imports);
+    for (const [prefix, scope] of normalizedMap.scopes) {
+      if (!scopes.has(prefix)) scopes.set(prefix, new Map());
+      addNew(scopes.get(prefix), scope);
+    }
+  }
+  // Keys and addresses are absolute now, so they normalize to themselves
+  return {
+    imports: Object.fromEntries(imports),
+    scopes: Object.fromEntries([...scopes].map(([prefix, scope]) => [prefix, Object.fromEntries(scope)])),
+    urlBase,
+  };
+}
+
 // A URL, `null` for a blocked or invalid mapping, `undefined` if the map doesn’t cover the specifier
 function matchMap(specifier, map, asURL) {
   if (map.has(specifier)) return map.get(specifier);

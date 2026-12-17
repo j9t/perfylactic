@@ -2,7 +2,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert';
 import { discoverCSS } from '../src/lib/discover-css.js';
 import { discoverHTML } from '../src/lib/discover-html.js';
-import { discoverModuleImports, resolveSpecifier } from '../src/lib/discover-js.js';
+import { discoverModuleImports, mergeImportMaps, resolveSpecifier } from '../src/lib/discover-js.js';
 import { parseSrcset } from '../src/lib/urls.js';
 
 const urls = references => references.map(reference => reference.url);
@@ -99,14 +99,14 @@ describe('`discoverHTML()`', () => {
     assert.strictEqual(inline[0].label, 'style attributes (2)');
   });
 
-  test('Reads the import map', () => {
-    const { importMap } = discoverHTML('<script type=importmap>{"imports":{"lib":"/lib/index.js"}}</script>');
-    assert.deepStrictEqual(importMap, { imports: { lib: '/lib/index.js' } });
+  test('Reads every valid import map, in order', () => {
+    const { importMaps } = discoverHTML('<script type=importmap>{"imports":{"app":"/app.js"}}</script><script type=importmap>[]</script><script type=importmap>{"imports":{"lib":"/lib.js"}}</script>');
+    assert.deepStrictEqual(importMaps, [{ imports: { app: '/app.js' } }, { imports: { lib: '/lib.js' } }]);
   });
 
   test('Ignores an import map that isn’t a JSON object, or whose `imports` or `scopes` aren’t', () => {
     for (const text of ['["lib"]', '"lib"', 'null', '{lib}', '{"imports":[]}', '{"scopes":"x"}', '{"imports":{"a":"/a.js"},"scopes":{"/x/":"nope"}}']) {
-      assert.strictEqual(discoverHTML(`<script type=importmap>${text}</script>`).importMap, null, text);
+      assert.deepStrictEqual(discoverHTML(`<script type=importmap>${text}</script>`).importMaps, [], text);
     }
   });
 });
@@ -186,6 +186,20 @@ describe('`resolveSpecifier()`', () => {
     assert.strictEqual(resolveSpecifier('lib', 'https://example.com/legacy/old/a.js', map), 'https://example.com/vendor/lib-v0.js');
     assert.strictEqual(resolveSpecifier('other', 'https://example.com/legacy/a.js', map), 'https://example.com/vendor/other.js');
     assert.strictEqual(resolveSpecifier('lib', 'https://example.com/js/main.js', map), 'https://example.com/vendor/lib.js');
+  });
+
+  test('Merges import maps, keeping the first rule for a specifier', () => {
+    const urlBase = 'https://example.com/';
+    const merged = mergeImportMaps([
+      { imports: { app: '/app.js', './a.js': '/a-v1.js' }, scopes: { '/legacy/': { lib: '/lib-v1.js' } } },
+      { imports: { app: '/app-v2.js', '/a.js': '/a-v2.js', lib: '/lib.js' }, scopes: { 'legacy/': { lib: '/lib-v2.js', util: '/util-v1.js' } } },
+    ], urlBase);
+    const resolve = (specifier, referrer = urlBase) => resolveSpecifier(specifier, referrer, merged);
+    assert.strictEqual(resolve('app'), 'https://example.com/app.js');
+    assert.strictEqual(resolve('./a.js'), 'https://example.com/a-v1.js');
+    assert.strictEqual(resolve('lib'), 'https://example.com/lib.js');
+    assert.strictEqual(resolve('lib', 'https://example.com/legacy/x.js'), 'https://example.com/lib-v1.js');
+    assert.strictEqual(resolve('util', 'https://example.com/legacy/x.js'), 'https://example.com/util-v1.js');
   });
 
   test('Lets a later scope replace an earlier one for the same URL', () => {

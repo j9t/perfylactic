@@ -6,7 +6,7 @@ import { VIEWPORT_DEFAULT, observePage } from './lib/browser.js';
 import { ENCODINGS } from './lib/compress.js';
 import { discoverCSS } from './lib/discover-css.js';
 import { discoverHTML } from './lib/discover-html.js';
-import { discoverModuleImports, resolveSpecifier } from './lib/discover-js.js';
+import { discoverModuleImports, mergeImportMaps, resolveSpecifier } from './lib/discover-js.js';
 import { USER_AGENT, createClient } from './lib/fetch.js';
 import { classify, isCompressible, isText } from './lib/kinds.js';
 import { bestSize, measureBinary, measureText } from './lib/measure.js';
@@ -246,7 +246,7 @@ export async function analyze(url, options = {}) {
     if (resource.kind === 'html' && isPage) {
       const found = discoverHTML(text);
       const baseDocument = resolveURL(found.base, base) ?? base;
-      if (found.importMap) importMap = { ...found.importMap, urlBase: baseDocument };
+      if (found.importMaps.length) importMap = mergeImportMaps(found.importMaps, baseDocument);
 
       for (const item of found.inline) addInline(resource, item);
       if (!staticMode) return;
