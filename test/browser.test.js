@@ -133,6 +133,27 @@ describe('Browser mode', { skip: reasonSkip }, () => {
     }
   });
 
+  test('Sends configured headers within sibling frames nested in a cross-site frame', async () => {
+    const routes = {};
+    const serverFrames = await startServer(routes);
+    Object.assign(routes, {
+      '/': { type: 'text/html', body: `<iframe src=${serverFrames.originOther}/outer></iframe>` },
+      '/outer': { type: 'text/html', body: `<iframe src=${serverFrames.origin}/inner-a></iframe><iframe src=${serverFrames.origin}/inner-b></iframe>` },
+      '/inner-a': { type: 'text/html', body: '<img src=/inner-a.png alt="">' },
+      '/inner-b': { type: 'text/html', body: '<img src=/inner-b.png alt="">' },
+      '/inner-a.png': image,
+      '/inner-b.png': image,
+    });
+    try {
+      await analyze(`${serverFrames.origin}/`, { browser: true, headers: { Authorization: 'Bearer secret' }, firstPartyHosts: ['localhost'], timeout: 10000 });
+      const sent = serverFrames.requests.filter(request => request.headers['sec-ch-ua'] && request.path.startsWith('/inner'));
+      assert.deepStrictEqual(sent.map(request => request.path).sort(), ['/inner-a', '/inner-a.png', '/inner-b', '/inner-b.png']);
+      assert.ok(sent.every(request => request.headers.authorization === 'Bearer secret'));
+    } finally {
+      await serverFrames.close();
+    }
+  });
+
   test('Fails on headers Chrome refuses to send, rather than stalling', async () => {
     const started = Date.now();
     await assert.rejects(analyze(`${server.origin}/`, { browser: true, headers: { Host: 'example.net' } }), /Chrome refused to send the `host` header/);

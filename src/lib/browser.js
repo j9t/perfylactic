@@ -58,14 +58,14 @@ function childSession(parent, sessionId) {
   parent.on('Target.receivedMessageFromTarget', event => {
     if (event.sessionId !== sessionId) return;
     const message = JSON.parse(event.message);
-    if (!message.id) return listeners.get(message.method)?.(message.params);
+    if (!message.id) return listeners.get(message.method)?.forEach(listener => listener(message.params));
     const { resolve, reject } = pending.get(message.id) ?? {};
     pending.delete(message.id);
     if (message.error) reject?.(new Error(message.error.message));
     else resolve?.(message.result);
   });
   return {
-    on: (method, listener) => listeners.set(method, listener),
+    on: (method, listener) => listeners.set(method, [...listeners.get(method) ?? [], listener]),
     send: (method, params = {}) => new Promise((resolve, reject) => {
       pending.set(++id, { resolve, reject });
       parent.send('Target.sendMessageToTarget', { sessionId, message: JSON.stringify({ id, method, params }) }).catch(reject);
@@ -118,15 +118,24 @@ export async function observePage(url, { viewport = VIEWPORT_DEFAULT, userAgent,
     };
     // Frames in their own process (cross-site ones) are attached while paused
     // at their start, so none of their requests go out unchecked
+    let errIntercept = null;
     const intercept = async session => {
       session.on('Fetch.requestPaused', event => continueRequest(session, event));
-      session.on('Target.attachedToTarget', ({ sessionId }) => intercept(childSession(session, sessionId)).catch(() => {}));
+      session.on('Target.attachedToTarget', ({ sessionId }) => intercept(childSession(session, sessionId)).catch(err => errIntercept ??= err));
+      let errSetup = null;
       try {
         await session.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] });
         await session.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: false, filter: [{ type: 'iframe' }] });
-      } finally {
-        await session.send('Runtime.runIfWaitingForDebugger');
+      } catch (err) {
+        errSetup = err;
       }
+      // A frame that can’t be resumed is gone, so nothing of it went out unchecked
+      try {
+        await session.send('Runtime.runIfWaitingForDebugger');
+      } catch {
+        return;
+      }
+      if (errSetup) throw errSetup;
     };
     if (Object.keys(headers).length) await intercept(await context.newCDPSession(page));
 
@@ -143,9 +152,10 @@ export async function observePage(url, { viewport = VIEWPORT_DEFAULT, userAgent,
       await page.goto(url, { waitUntil: 'networkidle', timeout });
     } catch (err) {
       // A page that never goes quiet (polling, streaming) still yields what it requested
-      if (!refused && err.name !== 'TimeoutError') throw err;
+      if (!refused && !errIntercept && err.name !== 'TimeoutError') throw err;
     }
     if (refused) throw inputError(`Chrome refused to send ${refused} in browser mode`);
+    if (errIntercept) throw new Error(`Couldn’t intercept a frame’s requests to send the configured headers: ${errIntercept.message}`);
   } finally {
     await browser.close();
   }
