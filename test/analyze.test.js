@@ -31,6 +31,7 @@ ${cssVerbose(2, 30)}
   <script src=/app.3f2a1b9c.js></script>
   <script src=/embedded-map.js></script>
   <script src=/linked-map.js></script>
+  <script src=/header-map.js></script>
   <script type=module src=/mod.js></script>
   <script src=${originOther}/third.js></script>
 </body>
@@ -52,6 +53,7 @@ ${cssVerbose(2, 30)}
     '/embedded-map.js': { body: `console.log(2);\n//# sourceMappingURL=data:application/json;base64,${sourceMap}`, type: 'text/javascript', headers: CACHE_LONG },
     '/linked-map.js': { body: 'console.log(3);\n//# sourceMappingURL=linked-map.js.map', type: 'text/javascript', headers: CACHE_LONG },
     '/linked-map.js.map': { body: '{"version":3}', type: 'application/json' },
+    '/header-map.js': { body: 'console.log(4);', type: 'text/javascript', headers: { ...CACHE_LONG, sourcemap: `data:application/json;base64,${sourceMap}` } },
     '/mod.js': { body: 'import { a } from \'./dep.js\';\na();', type: 'text/javascript', headers: CACHE_LONG },
     '/dep.js': { body: jsVerbose(1, 200), type: 'text/javascript', encoding: 'br', headers: CACHE_LONG },
     '/third.js': { body: jsVerbose(4), type: 'text/javascript' },
@@ -169,6 +171,8 @@ describe('`analyze()`', () => {
   test('Flags embedded source maps, and notes public ones', () => {
     assert.strictEqual(find('source-maps', '/embedded-map.js')[0].severity, 'warning');
     assert.match(find('source-maps', '/linked-map.js')[0].message, /Source map is public/);
+    assert.match(find('source-maps', '/header-map.js')[0].message, /Embeds its source map in the `SourceMap` header/);
+    assert.strictEqual(report.checkErrors, undefined);
   });
 
   test('Marks third-party findings', () => {
@@ -238,14 +242,57 @@ describe('`analyze()` options', () => {
     assert.deepStrictEqual(report.checkErrors, [{ check: 'broken', message: 'Oops' }]);
   });
 
+  test('Keeps a check’s findings for other resources when it fails on one', async () => {
+    const check = {
+      id: 'picky',
+      resource: resource => {
+        if (resource.url.endsWith('/b.js')) throw new Error('Not this one');
+        if (resource.url.endsWith('/c.js')) return { message: 'Fine' };
+      },
+    };
+    const report = await analyze(`${server.origin}/`, { checks: [check], only: ['picky'] });
+    assert.deepStrictEqual(report.findings.map(finding => finding.message), ['Fine']);
+    assert.deepStrictEqual(report.checkErrors, [{ check: 'picky', url: `${server.origin}/b.js`, message: 'Not this one' }]);
+  });
+
   test('Uses custom minifiers', async () => {
     const report = await analyze(`${server.origin}/`, { minifiers: { css: text => text }, only: ['minification'] });
     assert.strictEqual(report.findings.filter(finding => finding.url.endsWith('/a.css')).length, 0);
   });
 
   test('Honors the minimum savings', async () => {
-    const report = await analyze(`${server.origin}/`, { only: ['minification'], thresholds: { minSavings: 1e9 } });
+    const report = await analyze(`${server.origin}/`, { only: ['minification', 'compression'], thresholds: { minSavings: 1e9 } });
     assert.strictEqual(report.findings.length, 0);
+  });
+
+  test('Fails on invalid numeric options', async () => {
+    for (const options of [{ concurrency: 0 }, { concurrency: -1 }, { concurrency: 1.5 }, { maxResources: 0 }, { maxBytes: Number.NaN }]) {
+      await assert.rejects(analyze(`${server.origin}/`, options), /needs a positive integer/, JSON.stringify(options));
+    }
+    await assert.rejects(analyze(`${server.origin}/`, { timeout: 0 }), /`timeout` needs a positive number/);
+    for (const thresholds of [{ minSavings: -1 }, { minSavingsRatio: '0.1' }]) {
+      await assert.rejects(analyze(`${server.origin}/`, { thresholds }), /needs a number of at least 0/, JSON.stringify(thresholds));
+    }
+  });
+
+  test('Sends configured headers only to first-party hosts, also on redirects', async () => {
+    Object.assign(routes, {
+      '/headers': { body: `<script src=${server.originOther}/elsewhere.js></script><img src=/bounce.png>`, type: 'text/html' },
+      '/bounce.png': { status: 302, headers: { location: `${server.originOther}/landed.png` } },
+    });
+    const headers = { Authorization: 'Bearer secret', Cookie: 'session=1', 'X-Custom': 'yes' };
+    const sent = host => server.requests.filter(request => request.host === host && ['/headers', '/bounce.png', '/elsewhere.js', '/landed.png'].includes(request.path));
+
+    server.requests.length = 0;
+    await analyze(`${server.origin}/headers`, { headers });
+    assert.ok(sent('127.0.0.1').length >= 2);
+    assert.ok(sent('127.0.0.1').every(request => request.headers.authorization === 'Bearer secret' && request.headers.cookie === 'session=1'));
+    assert.strictEqual(sent('localhost').length, 2);
+    assert.ok(sent('localhost').every(request => !request.headers.authorization && !request.headers.cookie && !request.headers['x-custom']));
+
+    server.requests.length = 0;
+    await analyze(`${server.origin}/headers`, { headers, firstPartyHosts: ['localhost'] });
+    assert.ok(sent('localhost').every(request => request.headers.authorization === 'Bearer secret'));
   });
 
   test('Stops fetching at the resource limit', async () => {

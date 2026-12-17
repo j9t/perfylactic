@@ -176,8 +176,8 @@ export function renderReport(report, { resources = false, quiet = false } = {}, 
     }
   }
 
-  for (const { check, message } of report.checkErrors ?? []) {
-    log(styleText('yellow', `Check \`${check}\` failed: ${message}`));
+  for (const { check, url, message } of report.checkErrors ?? []) {
+    log(styleText('yellow', `Check \`${check}\` failed${url ? ` on ${displayURL(url, report.urlFinal)}` : ''}: ${message}`));
   }
 
   const potential = summary.potential ? `, potential savings of ${formatBytes(summary.potential)} (${formatPercent(summary.potential, summary.transfer)} of ${formatBytes(summary.transfer)})` : '';

@@ -81,7 +81,7 @@ function request(url, { agents, headers, timeout, maxBytes }) {
 }
 
 // One client per run, so connections get reused across requests to a host
-export function createClient({ headers = {}, userAgent = USER_AGENT, timeout = 30000, maxBytes = 32 * 1024 * 1024, maxRedirects = 10, concurrency = 8 } = {}) {
+export function createClient({ headers = {}, sendsHeaders = () => false, userAgent = USER_AGENT, timeout = 30000, maxBytes = 32 * 1024 * 1024, maxRedirects = 10, concurrency = 8 } = {}) {
   const agents = {
     'http:': new http.Agent({ keepAlive: true, maxSockets: 6 }),
     'https:': new https.Agent({ keepAlive: true, maxSockets: 6 }),
@@ -110,11 +110,12 @@ export function createClient({ headers = {}, userAgent = USER_AGENT, timeout = 3
 
       try {
         for (;;) {
+          // Checked on every hop, so a redirect can’t carry them elsewhere
           const requestHeaders = {
             accept: ACCEPT[hint] ?? '*/*',
             'accept-encoding': ACCEPT_ENCODING,
             'user-agent': userAgent,
-            ...Object.fromEntries(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value])),
+            ...(sendsHeaders(current) && headers),
           };
           const { res, wire } = await request(current, { agents, headers: requestHeaders, timeout, maxBytes });
 

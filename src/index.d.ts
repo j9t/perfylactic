@@ -101,7 +101,7 @@ export interface Report {
   findings: Finding[];
   resources: Resource[];
   skipped: SkippedResource[];
-  checkErrors?: { check: string; message: string }[];
+  checkErrors?: { check: string; url?: string; message: string }[];
 }
 
 export interface FetchResult {

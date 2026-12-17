@@ -19,9 +19,11 @@ const encoders = {
 
 // Routes map paths to `{ body, type, encoding, status, headers }`; the
 // server is reachable as `127.0.0.1` and `localhost`, two hosts for telling
-// first from third party
+// first from third party; `requests` lists what it received
 export async function startServer(routes) {
+  const requests = [];
   const server = http.createServer((req, res) => {
+    requests.push({ host: req.headers.host.split(':')[0], path: req.url, headers: req.headers });
     const route = routes[req.url];
     if (!route) {
       res.writeHead(404, { 'content-type': 'text/plain' });
@@ -43,6 +45,7 @@ export async function startServer(routes) {
   return {
     origin: `http://127.0.0.1:${port}`,
     originOther: `http://localhost:${port}`,
+    requests,
     close: () => new Promise(resolve => server.close(resolve)),
   };
 }

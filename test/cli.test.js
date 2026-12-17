@@ -42,6 +42,7 @@ describe('CLI', () => {
     assert.match((await run(['--fail-on', 'never', server.origin])).stderr, /`--fail-on` takes/);
     assert.match((await run(['--encoding', 'lzma', server.origin])).stderr, /`--encoding` takes/);
     assert.match((await run(['--timeout=0', server.origin])).stderr, /`--timeout` needs a number/);
+    assert.match((await run(['--concurrency=1.5', server.origin])).stderr, /`--concurrency` needs an integer/);
     assert.match((await run(['--header', 'nocolon', server.origin])).stderr, /`--header` needs/);
     assert.match((await run(['--viewport', 'wide', server.origin])).stderr, /`--viewport` needs/);
     assert.match((await run(['--only', 'nope', server.origin])).stderr, /Unknown check `nope`/);

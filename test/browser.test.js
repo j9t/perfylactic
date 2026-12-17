@@ -87,6 +87,30 @@ describe('Browser mode', { skip: reasonSkip }, () => {
     assert.strictEqual(resource.bytes.minifyError, undefined);
   });
 
+  test('Sends configured headers only to first-party hosts, also on redirects', async () => {
+    const routes = {};
+    const serverHeaders = await startServer(routes);
+    Object.assign(routes, {
+      '/': { type: 'text/html', body: `<img src=/own.png alt=""><img src=${serverHeaders.originOther}/other.png alt=""><img src=/bounce.png alt="">` },
+      '/own.png': image,
+      '/other.png': image,
+      '/bounce.png': { status: 302, headers: { location: `${serverHeaders.originOther}/landed.png` } },
+      '/landed.png': image,
+    });
+    try {
+      await analyze(`${serverHeaders.origin}/`, { browser: true, headers: { Authorization: 'Bearer secret' } });
+      // The browser’s own requests, not Perfylactic’s fetching after it
+      const sent = serverHeaders.requests.filter(request => request.headers['sec-ch-ua']);
+      const own = sent.filter(request => request.host === '127.0.0.1');
+      const other = sent.filter(request => request.host === 'localhost');
+      assert.ok(own.length >= 3 && own.every(request => request.headers.authorization === 'Bearer secret'));
+      assert.deepStrictEqual(other.map(request => request.path).sort(), ['/landed.png', '/other.png']);
+      assert.ok(other.every(request => !request.headers.authorization));
+    } finally {
+      await serverHeaders.close();
+    }
+  });
+
   test('Is turned on by `--viewport` on the command line', async () => {
     const { stdout } = await run([`${server.origin}/`, '--viewport', '412x823@1.75', '--fail-on', 'none']);
     assert.match(stdout, /loaded in a browser at 412×823 \(1\.75x\)/);

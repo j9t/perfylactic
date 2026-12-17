@@ -73,7 +73,7 @@ Pass one or more URLs; `https://` is assumed where no scheme is given. Each page
 | `--viewport <size>` | Browser viewport as `<width>x<height>`, optionally `@<pixel ratio>`, e.g., `412x823@1.75` (default: `1350x940@1`; implies `--browser`) |
 | `--skip-third-party`, `-t` | Don’t fetch resources from other sites (they’re listed as skipped) |
 | `--first-party-host <host>`, `-p` | Treat this host as first-party, e.g., a CDN; `.example.net` includes subdomains (repeatable) |
-| `--header <header>`, `-H` | Send an additional request header, e.g., `Cookie: consent=1` (repeatable) |
+| `--header <header>`, `-H` | Send an additional request header to first-party hosts, e.g., `Cookie: consent=1` (repeatable) |
 | `--user-agent <string>`, `-u` | Send this user agent instead of the default (Chrome’s, plus “Perfylactic”) |
 | `--concurrency <number>`, `-n` | Maximum parallel requests (default: 8) |
 | `--timeout <seconds>` | Time limit per request (default: 30) |
@@ -142,7 +142,7 @@ console.log(report.summary.potential, report.findings);
   skip: [],                 // IDs of the checks to skip
   thirdParty: true,         // set to `false` to not fetch resources from other sites
   firstPartyHosts: [],      // hosts to treat as first-party; `.example.net` includes subdomains
-  headers: {},              // additional request headers
+  headers: {},              // additional request headers, sent to first-party hosts only
   userAgent: '…',           // Chrome’s user agent, plus “Perfylactic/<version>”
   timeout: 30000,           // per request, in milliseconds
   concurrency: 8,           // parallel requests
@@ -179,7 +179,7 @@ console.log(report.summary.potential, report.findings);
   findings,           // [{ check, severity, url, label, firstParty, message, savings, details }, …]
   resources,          // every resource with its headers and `bytes`, inline code included
   skipped,            // [{ url, reason, firstParty, referrers }, …]
-  checkErrors         // present if a check threw: [{ check, message }, …]
+  checkErrors         // present if a check threw: [{ check, url, message }, …], `url` for resource checks
 }
 ```
 
@@ -282,15 +282,16 @@ By default, Perfylactic analyzes what a page references, not what a browser ends
 * **Script-loaded resources aren’t seen.** Resources a page only requests by running JavaScript (beyond static module imports)—lazy-loaded images, client-side rendered content, third-party embeds—don’t show up. For pages built in the browser, this can be most of what they load.
 * **CSS references are conditional.** An image in a `url()` is only requested where a rule using it applies, and a font only where text uses it (and, with `unicode-range`, needs it). Perfylactic fetches and checks them all; the report states how much of the total they make up.
 * **Responsive images are represented by one candidate.** Which `srcset` candidate a browser picks depends on the viewport and pixel density; Perfylactic checks the fallback.
+* **Embedded documents aren’t followed.** What `iframe`, `object`, and `embed` elements load—the documents themselves and what those reference—doesn’t show up.
 
-[Browser mode](#browser-mode) addresses all three. It has limitations of its own, though:
+[Browser mode](#browser-mode) addresses all four. It has limitations of its own, though:
 
 * **Only what loads without interaction is seen.** The page isn’t scrolled or clicked, so images lazy-loaded further down, and whatever loads on interaction, don’t show up—as in Lighthouse.
 * **Resources are fetched twice.** Perfylactic measures its own requests, not the browser’s, so what a server sends only to that browser session (after setting cookies, say) may differ. Requests other than GET are left out.
 
 Either way:
 
-* **Servers may treat Perfylactic differently.** Some block automated requests, or vary what they serve by user agent or cookie; `--header` and `--user-agent` help where servers allow it.
+* **Servers may treat Perfylactic differently.** Some block automated requests, or vary what they serve by user agent or cookie; `--header` and `--user-agent` help where servers allow it. As headers may carry credentials, Perfylactic sends them only to first-party hosts (see `--first-party-host`), also when following redirects, and never from an HTTPS page to plain HTTP.
 * **Measuring takes time.** Minifying every resource adds up: Most pages take a few seconds at most, but pages with megabytes of JavaScript can take several seconds more.
 
 ## Working on Perfylactic

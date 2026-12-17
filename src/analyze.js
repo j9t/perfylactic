@@ -63,6 +63,16 @@ export function resolveOptions(options = {}) {
   const settings = { ...DEFAULT_OPTIONS, ...options };
   settings.thresholds = { ...DEFAULT_THRESHOLDS, ...options.thresholds };
   settings.minifiers = { ...defaultMinifiers, ...options.minifiers };
+  settings.headers = Object.fromEntries(Object.entries(settings.headers).map(([name, value]) => [name.toLowerCase(), value]));
+
+  // Zero or negative concurrency would leave every request waiting forever
+  for (const name of ['concurrency', 'maxResources', 'maxBytes']) {
+    if (!Number.isInteger(settings[name]) || settings[name] < 1) throw inputError(`\`${name}\` needs a positive integer, not \`${settings[name]}\``);
+  }
+  if (!Number.isFinite(settings.timeout) || settings.timeout <= 0) throw inputError(`\`timeout\` needs a positive number, not \`${settings.timeout}\``);
+  for (const [name, value] of Object.entries(settings.thresholds)) {
+    if (typeof value !== 'number' || !(value >= 0)) throw inputError(`\`thresholds.${name}\` needs a number of at least 0, not \`${value}\``);
+  }
 
   const { width, height, deviceScaleFactor } = settings.viewport ?? {};
   if (![width, height, deviceScaleFactor].every(value => Number.isFinite(value) && value > 0)) {
@@ -128,8 +138,12 @@ export async function analyze(url, options = {}) {
   const urlPage = resolveURL(url);
   if (!urlPage) throw inputError(`Not an HTTP(S) URL: ${url}`);
 
+  // Configured headers may carry credentials: first-party hosts only, and no downgrade to HTTP
+  const sendsHeaders = target => isFirstParty(target, urlPage, settings.firstPartyHosts)
+    && !(urlPage.startsWith('https:') && target.startsWith('http:'));
+
   const started = Date.now();
-  const client = createClient(settings);
+  const client = createClient({ ...settings, sendsHeaders });
   const resources = [];
   const byURL = new Map();
   const skipped = [];
@@ -315,7 +329,7 @@ export async function analyze(url, options = {}) {
   try {
     if (settings.browser) {
       try {
-        observed = await observePage(urlPage, settings);
+        observed = await observePage(urlPage, { ...settings, sendsHeaders });
       } catch (err) {
         if (err.inputError) throw err;
         throw inputError(`Could not load ${urlPage} in the browser: ${err.message.split('\n')[0]}`);
@@ -374,8 +388,16 @@ export async function analyze(url, options = {}) {
     for (const check of settings.checks) {
       try {
         if (check.resource) {
-          const results = await Promise.all(resources.map(resource => check.resource(resource, context)));
-          results.forEach((raw, index) => record(check, raw, resources[index]));
+          // Settled one by one, so failing on one resource doesn’t cost the findings for the others
+          const results = await Promise.allSettled(resources.map(async resource => check.resource(resource, context)));
+          results.forEach((result, index) => {
+            try {
+              if (result.status === 'rejected') throw result.reason;
+              record(check, result.value, resources[index]);
+            } catch (err) {
+              checkErrors.push({ check: check.id, url: resources[index].url, message: err.message });
+            }
+          });
         }
         if (check.page) record(check, await check.page(context));
       } catch (err) {

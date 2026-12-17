@@ -23,7 +23,7 @@ export default {
 
       if (!encoding) {
         const savings = bytes.transfer - original[ref];
-        if (bytes.decoded >= thresholds.compressMinSize && savings > 0) {
+        if (bytes.decoded >= thresholds.compressMinSize && isSignificant(savings, bytes.transfer)) {
           findings.push({
             severity: 'error',
             message: `Served uncompressed (${formatBytes(bytes.transfer)}); compressing with ${ENCODING_NAMES[ref]} would save ${formatSaving(savings, bytes.transfer)}`,

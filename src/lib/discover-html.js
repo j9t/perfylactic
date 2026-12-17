@@ -1,8 +1,8 @@
 // References and inline code in HTML: what a browser fetches for the page
 // without running scripts, plus the CSS, JS, JSON, and SVG written into it;
 // of responsive images, only the candidate a browser falls back to is
-// fetched—the first `source` of a `picture`, or the `img`’s `src`—while the
-// others are returned as alternatives
+// fetched—the first `source` of a `picture`, the `img`’s `src`, or a
+// preload’s `href`—while the others are returned as alternatives
 
 import { Parser } from 'htmlparser2';
 import { parseSrcset } from './urls.js';
@@ -65,8 +65,11 @@ export function discoverHTML(html) {
           else if (rels.includes('modulepreload')) add(attributes.href, 'js', 'link[rel=modulepreload]', { module: true });
           else if (rels.includes('preload')) {
             const as = (attributes.as ?? '').toLowerCase();
-            if (attributes.imagesrcset) parseSrcset(attributes.imagesrcset).forEach(url => add(url, 'image', 'link[rel=preload]'));
-            else add(attributes.href, PRELOAD_HINTS[as], 'link[rel=preload]');
+            // Like an `img`: `href` is the fallback, `imagesrcset` holds the candidates
+            if (attributes.imagesrcset) {
+              const found = attributes.href ? addCandidates([attributes.href], 'link[rel=preload]', false) : false;
+              addCandidates(parseSrcset(attributes.imagesrcset), 'link[rel=preload]', found);
+            } else add(attributes.href, PRELOAD_HINTS[as], 'link[rel=preload]');
           } else if (rels.some(rel => ICON_RELS.includes(rel))) add(attributes.href, 'image', `link[rel=${attributes.rel.toLowerCase()}]`);
           else if (rels.includes('manifest')) add(attributes.href, 'json', 'link[rel=manifest]');
           break;
@@ -133,7 +136,8 @@ export function discoverHTML(html) {
         inline.push({ kind: 'json', label: `<script type=${type}>`, line, text });
         if (type === 'importmap' && !importMap) {
           try {
-            importMap = JSON.parse(text);
+            const parsed = JSON.parse(text);
+            if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) importMap = parsed;
           } catch {
             // Browsers ignore an invalid import map, too
           }

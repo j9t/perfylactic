@@ -37,12 +37,12 @@ async function loadChromium() {
 }
 
 // The installed Chrome, else Playwright’s own Chromium if downloaded
-async function launch(chromium) {
+async function launch(chromium, options) {
   try {
-    return await chromium.launch({ channel: 'chrome' });
+    return await chromium.launch({ channel: 'chrome', ...options });
   } catch {
     try {
-      return await chromium.launch();
+      return await chromium.launch(options);
     } catch {
       throw inputError('Browser mode found no browser: install Chrome, or run `npx playwright install chromium`');
     }
@@ -59,8 +59,11 @@ export function parseViewport(value) {
 
 // The GET requests the page makes until the network is idle (or the
 // timeout is up), as `[{ url, hint, via }]`, in request order
-export async function observePage(url, { viewport = VIEWPORT_DEFAULT, userAgent, headers = {}, timeout = 30000 } = {}) {
-  const browser = await launch(await loadChromium());
+export async function observePage(url, { viewport = VIEWPORT_DEFAULT, userAgent, headers = {}, sendsHeaders = () => false, timeout = 30000 } = {}) {
+  const routing = Object.keys(headers).length > 0;
+  // Documents fulfilled from a route count as public, so Chrome would otherwise
+  // block what they load from local and private hosts
+  const browser = await launch(await loadChromium(), routing ? { args: ['--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests'] } : {});
   const requests = new Map();
 
   try {
@@ -68,8 +71,18 @@ export async function observePage(url, { viewport = VIEWPORT_DEFAULT, userAgent,
       viewport: { width: viewport.width, height: viewport.height },
       deviceScaleFactor: viewport.deviceScaleFactor,
       userAgent,
-      extraHTTPHeaders: headers,
     });
+    // Per request rather than `extraHTTPHeaders`, which would send them to every
+    // host; fetched here without following redirects, as Chrome would carry
+    // the headers along, so every hop gets checked anew
+    if (routing) {
+      await context.route('**/*', async route => {
+        const request = route.request();
+        if (!sendsHeaders(request.url())) return route.continue();
+        const response = await route.fetch({ headers: { ...request.headers(), ...headers }, maxRedirects: 0 });
+        return route.fulfill({ response });
+      });
+    }
     const page = await context.newPage();
 
     page.on('request', request => {

@@ -53,6 +53,20 @@ describe('`discoverHTML()`', () => {
     ]);
   });
 
+  test('Fetches the fallback of a responsive image preload, marking candidates as alternatives', () => {
+    const withHref = discoverHTML('<link rel=preload as=image href=fallback.jpg imagesrcset="one.jpg 1x, two.jpg 2x">');
+    assert.deepStrictEqual(withHref.references.map(({ url, alternative }) => [url, Boolean(alternative)]), [
+      ['fallback.jpg', false],
+      ['one.jpg', true],
+      ['two.jpg', true],
+    ]);
+    const withoutHref = discoverHTML('<link rel=preload as=image imagesrcset="one.jpg 1x, two.jpg 2x">');
+    assert.deepStrictEqual(withoutHref.references.map(({ url, alternative }) => [url, Boolean(alternative)]), [
+      ['one.jpg', false],
+      ['two.jpg', true],
+    ]);
+  });
+
   test('Prefers the first `source` of a `picture` to its `img`', () => {
     const { references } = discoverHTML('<picture><source srcset="a.avif 1x, a2.avif 2x" type=image/avif><source srcset=a.webp type=image/webp><img src=a.jpg></picture><img srcset="b.jpg, b2.jpg 2x">');
     assert.deepStrictEqual(references.filter(reference => !reference.alternative).map(reference => reference.url), ['a.avif', 'b.jpg']);
@@ -88,6 +102,12 @@ describe('`discoverHTML()`', () => {
   test('Reads the import map', () => {
     const { importMap } = discoverHTML('<script type=importmap>{"imports":{"lib":"/lib/index.js"}}</script>');
     assert.deepStrictEqual(importMap, { imports: { lib: '/lib/index.js' } });
+  });
+
+  test('Ignores an import map that isn’t a JSON object', () => {
+    for (const text of ['["lib"]', '"lib"', 'null', '{lib}']) {
+      assert.strictEqual(discoverHTML(`<script type=importmap>${text}</script>`).importMap, null, text);
+    }
   });
 });
 
@@ -149,6 +169,37 @@ describe('`resolveSpecifier()`', () => {
 
   test('Returns `null` for bare specifiers without a mapping', () => {
     assert.strictEqual(resolveSpecifier('unknown', 'https://example.com/', importMap), null);
+  });
+
+  test('Remaps URL-like specifiers', () => {
+    const map = { imports: { '/js/a.js': '/js/a.v2.js' }, urlBase: 'https://example.com/' };
+    assert.strictEqual(resolveSpecifier('./a.js', 'https://example.com/js/main.js', map), 'https://example.com/js/a.v2.js');
+  });
+
+  test('Applies the most specific matching scope, then falls back', () => {
+    const map = {
+      imports: { lib: '/vendor/lib.js', other: '/vendor/other.js' },
+      scopes: { '/legacy/': { lib: '/vendor/lib-v1.js' }, '/legacy/old/': { lib: '/vendor/lib-v0.js' } },
+      urlBase: 'https://example.com/',
+    };
+    assert.strictEqual(resolveSpecifier('lib', 'https://example.com/legacy/a.js', map), 'https://example.com/vendor/lib-v1.js');
+    assert.strictEqual(resolveSpecifier('lib', 'https://example.com/legacy/old/a.js', map), 'https://example.com/vendor/lib-v0.js');
+    assert.strictEqual(resolveSpecifier('other', 'https://example.com/legacy/a.js', map), 'https://example.com/vendor/other.js');
+    assert.strictEqual(resolveSpecifier('lib', 'https://example.com/js/main.js', map), 'https://example.com/vendor/lib.js');
+  });
+
+  test('Returns `null` for invalid or blocked mappings, without throwing', () => {
+    const urlBase = 'https://example.com/';
+    assert.strictEqual(resolveSpecifier('lib', urlBase, { imports: { lib: null }, urlBase }), null);
+    assert.strictEqual(resolveSpecifier('lib', urlBase, { imports: { lib: 42 }, urlBase }), null);
+    assert.strictEqual(resolveSpecifier('lib', urlBase, { imports: { lib: 'bare-target' }, urlBase }), null);
+    assert.strictEqual(resolveSpecifier('pkg/a.js', urlBase, { imports: { 'pkg/': '/vendor/pkg' }, urlBase }), null);
+    assert.strictEqual(resolveSpecifier('pkg/../../x.js', urlBase, { imports: { 'pkg/': '/vendor/pkg/' }, urlBase }), null);
+    for (const map of [{ imports: 'lib' }, { imports: [] }, { scopes: { '/': null } }, null, 'map']) {
+      assert.strictEqual(resolveSpecifier('lib', urlBase, map && { ...map, urlBase }), null, JSON.stringify(map));
+    }
+    // A blocked mapping doesn’t fall back to a less specific one
+    assert.strictEqual(resolveSpecifier('lib', 'https://example.com/a/b.js', { imports: { lib: '/lib.js' }, scopes: { '/a/': { lib: null } }, urlBase }), null);
   });
 });
 
