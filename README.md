@@ -101,12 +101,12 @@ With `--commands`, the report ends with commands that address first-party findin
 | Unminified CSS | `npx lightningcss-cli --minify in.css -o out.css` |
 | Unminified JS | `npx terser in.js -c -m -o out.js` (with `--module` for modules) |
 | Unminified SVG | `npx image-guard --svg` (which also compresses other images) |
-| Fonts other than WOFF2 | `woff2_compress in.ttf` (from [Google’s WOFF2 tools](https://github.com/google/woff2), not on npm) |
+| TrueType and OpenType fonts | `woff2_compress in.ttf` (from [Google’s WOFF2 tools](https://github.com/google/woff2), not on npm) |
 | Image metadata | `npx image-guard` (which keeps files that wouldn’t get smaller) |
 
 Perfylactic only knows URLs, not your files, so treat the commands as starting points. HTML Minifier and Image Guard work in place, on the current directory and its subdirectories: Run them on build output or a copy, and preview changes with `--dry`. If your site has a build process, minifying there is usually the better fix.
 
-`--commands` has no effect with `--json` or `--quiet`. Findings that need server configuration, like compression and caching, get no command.
+`--commands` has no effect with `--json` or `--quiet`. Findings that need server configuration, like compression and caching, get no command; neither do WOFF and EOT fonts, which are best converted from their TrueType or OpenType originals.
 
 ### Browser Mode
 

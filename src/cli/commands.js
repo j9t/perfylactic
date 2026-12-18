@@ -10,7 +10,8 @@ const COMMANDS = [
 ];
 
 function commandId({ check, savings }, resource) {
-  if (check === 'fonts') return 'font';
+  // `woff2_compress` doesn’t read WOFF and EOT
+  if (check === 'fonts') return ['otf', 'ttf'].includes(resource?.format) ? 'font' : null;
   // Without savings, it’s the format notice, which Image Guard doesn’t resolve
   if (check === 'images') return savings ? 'image' : null;
   if (check !== 'minification' || !resource || resource.bytes?.minifyError) return null;

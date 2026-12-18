@@ -9,7 +9,7 @@ import { cssVerbose, run, startServer } from './helpers.js';
 describe('`findCommands()`', () => {
   const url = 'https://example.com/';
   const report = entries => ({
-    resources: entries.map(({ kind, bytes = {}, label, inline }, index) => ({ url: `${url}${index}`, kind, bytes, label, inline })),
+    resources: entries.map(({ kind, format, bytes = {}, label, inline }, index) => ({ url: `${url}${index}`, kind, format, bytes, label, inline })),
     findings: entries.map(({ check, savings, label, firstParty = true }, index) => ({ check, savings, label, firstParty, url: `${url}${index}` })),
   });
   const labels = entries => findCommands(report(entries)).map(({ label }) => label);
@@ -17,7 +17,7 @@ describe('`findCommands()`', () => {
   test('Returns one command per kind, fonts before images', () => {
     assert.deepStrictEqual(labels([
       { check: 'images', kind: 'image', savings: 2000 },
-      { check: 'fonts', kind: 'font' },
+      { check: 'fonts', kind: 'font', format: 'ttf' },
       { check: 'minification', kind: 'js', savings: 2000 },
       { check: 'minification', kind: 'js', savings: 3000 },
       { check: 'minification', kind: 'css', savings: 2000 },
@@ -30,6 +30,8 @@ describe('`findCommands()`', () => {
 
   test('Skips findings the commands wouldn’t resolve', () => {
     assert.deepStrictEqual(labels([
+      { check: 'fonts', kind: 'font', format: 'woff' },
+      { check: 'fonts', kind: 'font', format: 'eot' },
       { check: 'images', kind: 'image' }, // format notice
       { check: 'minification', kind: 'js', bytes: { minifyError: 'Unexpected token' } },
       { check: 'minification', kind: 'json', savings: 2000 },
