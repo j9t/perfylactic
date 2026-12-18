@@ -3,18 +3,57 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { findCommands } from '../src/cli/commands.js';
 import { cssVerbose, run, startServer } from './helpers.js';
+
+describe('`findCommands()`', () => {
+  const url = 'https://example.com/';
+  const report = entries => ({
+    resources: entries.map(({ kind, format, bytes = {}, label, inline }, index) => ({ url: `${url}${index}`, kind, format, bytes, label, inline })),
+    findings: entries.map(({ check, savings, label, firstParty = true }, index) => ({ check, savings, label, firstParty, url: `${url}${index}` })),
+  });
+  const labels = entries => findCommands(report(entries)).map(({ label }) => label);
+
+  test('Returns one command per kind, fonts before images', () => {
+    assert.deepStrictEqual(labels([
+      { check: 'images', kind: 'image', savings: 2000 },
+      { check: 'fonts', kind: 'font', format: 'ttf' },
+      { check: 'minification', kind: 'js', savings: 2000 },
+      { check: 'minification', kind: 'js', savings: 3000 },
+      { check: 'minification', kind: 'css', savings: 2000 },
+    ]), ['CSS', 'JS', 'Fonts', 'Images']);
+  });
+
+  test('Returns the HTML command for inline code', () => {
+    assert.deepStrictEqual(labels([{ check: 'minification', kind: 'css', label: '<style>, line 6', inline: true }]), ['HTML']);
+  });
+
+  test('Skips findings the commands wouldn’t resolve', () => {
+    assert.deepStrictEqual(labels([
+      { check: 'fonts', kind: 'font', format: 'woff' },
+      { check: 'fonts', kind: 'font', format: 'eot' },
+      { check: 'images', kind: 'image' }, // format notice
+      { check: 'minification', kind: 'js', bytes: { minifyError: 'Unexpected token' } },
+      { check: 'minification', kind: 'json', savings: 2000 },
+      { check: 'compression', kind: 'css', savings: 2000 },
+      { check: 'minification', kind: 'css', savings: 2000, firstParty: false },
+    ]), []);
+  });
+});
 
 describe('CLI', () => {
   let server;
 
   before(async () => {
-    server = await startServer({
+    const routes = {
       '/': { body: '<!DOCTYPE html><title>Test</title><link rel=stylesheet href=/a.css>', type: 'text/html', encoding: 'br' },
       '/a.css': { body: cssVerbose(), type: 'text/css', headers: { 'cache-control': 'max-age=3600' } },
       '/clean': { body: '<!DOCTYPE html><title>Clean</title><link rel=icon href="data:,">', type: 'text/html' },
       '/down': { body: 'Unavailable', type: 'text/plain', status: 503 },
-    });
+    };
+    server = await startServer(routes);
+    // Needs the server’s port
+    routes['/third'] = { body: `<!DOCTYPE html><title>Third</title><link rel=icon href="data:,"><link rel=stylesheet href=/a.css><link rel=stylesheet href=${server.originOther}/a.css>`, type: 'text/html' };
   });
 
   after(() => server.close());
@@ -59,6 +98,12 @@ describe('CLI', () => {
     assert.match(stdout, /error\s+compression\s+Served uncompressed \(.+\); compressing with Brotli would save .+ \(.+%\)\n/);
     assert.match(stdout, /Summary: 1 error/);
     assert.strictEqual(status, 1);
+  });
+
+  test('Heads first- and third-party findings, directly above them', async () => {
+    const { stdout } = await run([`${server.origin}/third`]);
+    assert.match(stdout, /\nFirst-party resources\n\/a\.css \(CSS\)\n/);
+    assert.match(stdout, /\n\nThird-party resources\nhttp:\/\/localhost:\d+\/a\.css \(CSS\)\n/);
   });
 
   test('Exits 0 below the `--fail-on` severity', async () => {
@@ -108,6 +153,19 @@ describe('CLI', () => {
     const quiet = await run([`${server.origin}/`, '--quiet']);
     assert.ok(!quiet.stdout.includes('Served uncompressed'));
     assert.ok(quiet.stdout.includes('Summary:'));
+  });
+
+  test('Lists commands with `--commands`, and otherwise points to the option', async () => {
+    const listed = await run([`${server.origin}/`, '--commands']);
+    assert.match(listed.stdout, /\n {2}CSS {2}npx lightningcss-cli --minify in\.css -o out\.css\n {7}Per file\n/);
+    assert.ok(!listed.stdout.includes('Run with `--commands`'));
+    const unlisted = await run([`${server.origin}/`]);
+    assert.ok(!unlisted.stdout.includes('npx'));
+    assert.match(unlisted.stdout, /Run with `--commands`/);
+    for (const args of [['/clean'], ['/', '--quiet']]) {
+      const { stdout } = await run([`${server.origin}${args[0]}`, ...args.slice(1)]);
+      assert.ok(!stdout.includes('--commands'));
+    }
   });
 
   test('Reads a config file, with flags adding to its lists', async () => {

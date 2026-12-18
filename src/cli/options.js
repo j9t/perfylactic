@@ -15,6 +15,7 @@ const FAIL_ON = ['error', 'warning', 'notice', 'none'];
 const OPTIONS_CONFIG = {
   json: { type: 'boolean', short: 'j', default: false },
   resources: { type: 'boolean', short: 'r', default: false },
+  commands: { type: 'boolean', default: false },
   quiet: { type: 'boolean', short: 'q', default: false },
   only: { type: 'string', short: 'o', multiple: true, default: [] },
   skip: { type: 'string', short: 's', multiple: true, default: [] },
@@ -45,6 +46,7 @@ Arguments:
 Output:
   -j, --json                     Print the report as JSON (an array for more than one URL)
   -r, --resources                Also list every resource, not only those with findings
+      --commands                 Also list commands that address findings, like minifying files
   -q, --quiet                    Print only the summary table and finding counts
 
 Checks:
@@ -181,6 +183,6 @@ export function buildRunSettings(values, config) {
   return {
     options,
     failOn,
-    flags: { json: values.json, resources: values.resources, quiet: values.quiet },
+    flags: { json: values.json, commands: values.commands, resources: values.resources, quiet: values.quiet },
   };
 }

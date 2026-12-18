@@ -5,6 +5,7 @@ import { ENCODING_NAMES, LEVELS } from '../lib/compress.js';
 import { formatBytes, formatPercent, formatSaving, plural } from '../lib/format.js';
 import { displayURL } from '../lib/urls.js';
 import { SEVERITIES } from '../analyze.js';
+import { findCommands } from './commands.js';
 
 const KIND_LABELS = {
   html: 'HTML',
@@ -36,6 +37,11 @@ const KIND_NAMES = {
 };
 
 const SEVERITY_STYLES = { error: 'red', warning: 'yellow', notice: 'cyan' };
+
+// Underlined to set sections apart from resource names, which are bold, too
+function styleHeading(text) {
+  return styleText(['bold', 'underline'], text);
+}
 
 function table(rows, { alignRight = [] } = {}) {
   const widths = rows[0].map((_, column) => Math.max(...rows.map(row => row[column].length)));
@@ -122,15 +128,26 @@ function renderResources(report, log) {
       displayURL(resource.url, report.urlFinal),
     ]);
   }
-  log(styleText('bold', 'Resources'));
+  log(styleHeading('Resources'));
   const lines = table(rows, { alignRight: [1, 2, 4] });
   lines[0] = styleText('dim', lines[0]);
   lines.forEach(line => log(line));
 
   if (report.skipped.length) {
     log('');
-    log(styleText('bold', 'Skipped'));
+    log(styleHeading('Skipped'));
     for (const entry of report.skipped) log(`${displayURL(entry.url, report.urlFinal)} ${styleText('dim', `(${entry.reason})`)}`);
+  }
+  log('');
+}
+
+function renderCommands(commands, log) {
+  log(`${styleHeading('Commands')} ${styleText('dim', '(for first-party findings; run them on build output or a copy, as some overwrite files)')}`);
+  const width = Math.max(...commands.map(({ label }) => label.length));
+  // Notes go on their own lines, so that commands stand out without styling, too
+  for (const { label, command, note } of commands) {
+    log(`  ${label.padEnd(width)}  ${styleText('bold', command)}`);
+    log(`  ${' '.repeat(width)}  ${styleText('dim', note)}`);
   }
   log('');
 }
@@ -141,7 +158,7 @@ function describeSkipped(skipped) {
   return [...reasons].map(([reason, count]) => `${count} ${reason}${count !== 1 && !reason.startsWith('limit') ? 's' : ''}`).join(', ');
 }
 
-export function renderReport(report, { resources = false, quiet = false } = {}, log = console.log) {
+export function renderReport(report, { commands = false, resources = false, quiet = false } = {}, log = console.log) {
   const { summary } = report;
   const thirdParty = summary.thirdParty.resources;
   const redirected = report.urlFinal !== report.url ? styleText('dim', ` → ${report.urlFinal}`) : '';
@@ -176,10 +193,12 @@ export function renderReport(report, { resources = false, quiet = false } = {}, 
   const others = report.findings.filter(finding => !finding.firstParty);
 
   if (!quiet) {
-    if (firstParty.length) renderGroups(groupFindings(firstParty), report, log);
+    if (firstParty.length) {
+      log(styleHeading('First-party resources'));
+      renderGroups(groupFindings(firstParty), report, log);
+    }
     if (others.length) {
-      log(styleText(['bold', 'underline'], 'Third-party resources'));
-      log('');
+      log(styleHeading('Third-party resources'));
       renderGroups(groupFindings(others), report, log);
     }
   }
@@ -188,6 +207,10 @@ export function renderReport(report, { resources = false, quiet = false } = {}, 
     log(styleText('yellow', `Check \`${check}\` failed${url ? ` on ${displayURL(url, report.urlFinal)}` : ''}: ${message}`));
   }
 
+  const commandsFound = quiet ? [] : findCommands(report);
+  if (commands && commandsFound.length) renderCommands(commandsFound, log);
+
   const potential = summary.potential ? `, potential savings of ${formatBytes(summary.potential)} (${formatPercent(summary.potential, summary.transfer)} of ${formatBytes(summary.transfer)})` : '';
   log(`${styleText('bold', 'Summary:')} ${findingCounts(firstParty, report)}${others.length ? ` (plus ${findingCounts(others)} for third-party resources)` : ''}${potential}`);
+  if (!commands && commandsFound.length) log(styleText('dim', 'Run with `--commands` for commands that address some of these findings'));
 }

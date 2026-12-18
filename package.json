@@ -4,7 +4,7 @@
     "perfylactic": "bin/perfylactic.js"
   },
   "dependencies": {
-    "acorn": "^8.19.0",
+    "acorn": "^8.19.2",
     "html-minifier": "^5.5.3",
     "htmlparser2": "^12.0.0",
     "lightningcss": "^1.33.0",
@@ -16,8 +16,8 @@
     "@eslint/js": "^10.0.1",
     "eslint": "^10.17.0",
     "globals": "^17.15.0",
-    "playwright-core": "^1.66.0",
-    "typescript": "^7.0.2"
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2"
   },
   "engines": {
     "node": ">=22.15.0"
@@ -70,5 +70,5 @@
   },
   "type": "module",
   "types": "src/index.d.ts",
-  "version": "1.0.0"
+  "version": "1.1.0"
 }

@@ -2,7 +2,7 @@
 
 [![npm version](https://img.shields.io/npm/v/perfylactic.svg)](https://www.npmjs.com/package/perfylactic) [![Test status](https://github.com/j9t/perfylactic/workflows/Tests/badge.svg)](https://github.com/j9t/perfylactic/actions) [![Socket](https://badge.socket.dev/npm/package/perfylactic)](https://socket.dev/npm/package/perfylactic) <!-- [![GitHub Sponsors](https://badgen.net/static/Support/Open%20Source/cyan)](https://github.com/sponsors/j9t) --> [![Releases limited in December—consider supporting the maintainer](https://badgen.net/static/Releases%20limited%20in%20December/Maintainer%20is%20underfunded/red)](https://github.com/sponsors/j9t)
 
-Perfylactic is a web performance tool that takes a URL, fetches the page and everything it references—style sheets, scripts, images, fonts, icons, and what those reference in turn—and checks how well all of it is minified, compressed, and cached. It minifies every HTML, CSS, JS, JSON, and SVG resource (inline code included), compresses it with Brotli at a common default level, and reports the bytes that would actually be saved over the network.
+Perfylactic is a web performance tool that takes a URL, fetches the page and everything it references—style sheets, scripts, fonts, images, icons, and what those reference in turn—and checks how well all of it is minified, compressed, and cached. It minifies every HTML, CSS, JS, JSON, and SVG resource (inline code included), compresses it with Brotli at a common default level, and reports the bytes that would actually be saved over the network.
 
 That matters, as compression changes the picture: Minification that saves 40% of a file’s raw size may save far less once the file is compressed—and a server using Gzip, or Brotli at a low level, may leave more on the table than a minifier.
 
@@ -24,6 +24,7 @@ Total           6      58.3 kB  152.3 kB    30.5 kB (52.3%)
 Potential savings: transfer sizes when minified and compressed with Brotli at level 5
 Includes 1 resource (50 B) referenced only from CSS (loaded only where pages use them)
 
+First-party resources
 /favicon.ico (image)
   error    compression   Served uncompressed (15.0 kB); compressing with Brotli would save 15.0 kB (99.9%)
   warning  caching       No `Cache-Control: max-age`, `Expires`, or validators—browsers may not cache it at all
@@ -41,9 +42,10 @@ Includes 1 resource (50 B) referenced only from CSS (loaded only where pages use
   notice   minification  Minifying would save 4.6 kB (65.4%) uncompressed; part of the page’s figures
 
 Summary: 1 error, 5 warnings, 4 notices, potential savings of 30.5 kB (52.3% of 58.3 kB)
+Run with `--commands` for commands that address some of these findings
 ```
 
-Findings are grouped by resource, the most severe and most rewarding first, with third-party resources in a section of their own. Where measurable, a finding states what fixing it would save.
+Findings are grouped by resource, the most severe and most rewarding first, with first- and third-party resources in sections of their own. Where measurable, a finding states what fixing it would save.
 
 ## Usage
 
@@ -59,6 +61,7 @@ Pass one or more URLs; `https://` is assumed where no scheme is given. Each page
 | --- | --- |
 | `--json`, `-j` | Print the report as JSON (an array for more than one URL) |
 | `--resources`, `-r` | Also list every resource, not only those with findings, and what was skipped |
+| `--commands` | Also list commands that address findings (see [“Commands”](#commands)) |
 | `--quiet`, `-q` | Print only the summary table and finding counts |
 | `--only <check>`, `-o` | Run only this check (repeatable) |
 | `--skip <check>`, `-s` | Skip this check (repeatable) |
@@ -84,6 +87,27 @@ Resources on the page’s host and its subdomains count as first-party (`www.` a
 
 Large texts are minified on worker threads. `PERFYLACTIC_WORKERS` overrides their number (`0` or `1` minifies on the main thread).
 
+### Commands
+
+```shell
+npx perfylactic --commands example.com
+```
+
+With `--commands`, the report ends with commands that address first-party findings, one per kind of resource:
+
+| Findings | Command |
+| --- | --- |
+| Unminified HTML, inline code included | `npx html-minifier --zero` |
+| Unminified CSS | `npx lightningcss-cli --minify in.css -o out.css` |
+| Unminified JS | `npx terser in.js -c -m -o out.js` (with `--module` for modules) |
+| Unminified SVG | `npx image-guard --svg` (which also compresses other images) |
+| TrueType and OpenType fonts | `woff2_compress in.ttf` (from [Google’s WOFF2 tools](https://github.com/google/woff2), not on npm) |
+| Image metadata | `npx image-guard` (which keeps files that wouldn’t get smaller) |
+
+Perfylactic only knows URLs, not your files, so treat the commands as starting points. HTML Minifier and Image Guard work in place, on the current directory and its subdirectories: Run them on build output or a copy, and preview changes with `--dry`. If your site has a build process, minifying there is usually the better fix.
+
+`--commands` has no effect with `--json` or `--quiet`. Findings that need server configuration, like compression and caching, get no command; neither do WOFF and EOT fonts, which are best converted from their TrueType or OpenType originals.
+
 ### Browser Mode
 
 ```shell
@@ -94,7 +118,7 @@ npx perfylactic --browser example.com
 With `--browser` (or `browser: true` in the API and the config file), Perfylactic loads the page in headless Chrome and records the GET requests it makes until the network goes quiet. It then fetches and measures those resources as without the browser, so figures mean the same in both modes. If the network doesn’t go quiet within the timeout, only the requests made by then are included. Compared to reading the code, this…
 
 * …includes what scripts load (client-side rendered content, embeds, dynamic imports);
-* …includes only the CSS images and fonts the page uses (rather than every `url()` and `unicode-range` subset);
+* …includes only the CSS fonts and images the page uses (rather than every `url()` and `unicode-range` subset);
 * …includes the `srcset` candidates the browser picks for the viewport (rather than the fallback).
 
 Browser mode needs [Playwright](https://playwright.dev/)’s `playwright-core` (or `playwright`) installed alongside Perfylactic. It uses the installed Chrome, else Playwright’s own Chromium (`npx playwright install chromium`).
@@ -249,8 +273,8 @@ Custom minifiers run on the main thread, as functions can’t be passed to worke
 | `compression` | Compressible resources served uncompressed, with a weaker encoding (Gzip rather than Brotli), or at a level below a common default; already-compressed formats (WOFF2, JPEG, …) served with HTTP compression anyway; compressed responses without `Vary: Accept-Encoding` |
 | `minification` | HTML, CSS, JS, JSON, and SVG that minification would make significantly smaller after compression; inline code (`style` and `script` elements, `style` attributes, `svg` elements) is pointed out, too |
 | `caching` | Subresources without `Cache-Control: max-age` or `Expires`, with `no-store`, revalidated without validators, or fingerprinted but cached for less than 30 days |
-| `images` | Metadata (Exif, XMP, IPTC, comments) in JPEG, PNG, and WebP images, measured; JPEG, PNG, and GIF images from 10 kB on, which AVIF or WebP would likely make smaller |
 | `fonts` | Fonts in WOFF, TrueType, OpenType, or EOT format rather than WOFF2 |
+| `images` | Metadata (Exif, XMP, IPTC, comments) in JPEG, PNG, and WebP images, measured; JPEG, PNG, and GIF images from 10 kB on, which AVIF or WebP would likely make smaller |
 | `duplicates` | The same content downloaded under more than one URL |
 | `source-maps` | Source maps embedded in CSS or JS (which every visitor downloads), and referenced ones that are public or missing |
 | `protocol` | Origins that serve over plain HTTP, or over HTTP/1.1 only (checked via TLS ALPN) |
@@ -280,7 +304,7 @@ Page totals don’t count inline code separately, as it’s part of the page: HT
 By default, Perfylactic analyzes what a page references, not what a browser ends up loading:
 
 * **Script-loaded resources aren’t seen.** What a page only requests by running JavaScript (beyond static module imports)—lazy-loaded images, client-side rendered content, third-party embeds—doesn’t show up. For pages built in the browser, that can be most of it.
-* **CSS references are conditional.** An image in a `url()` is only requested where a rule using it applies, and a font only where text uses it (and, with `unicode-range`, needs it). Perfylactic fetches and checks them all; the report states how much of the total they make up.
+* **CSS references are conditional.** A font is only requested where text uses it (and, with `unicode-range`, needs it), and an image in a `url()` only where a rule using it applies. Perfylactic fetches and checks them all; the report states how much of the total they make up.
 * **Responsive images are represented by one candidate.** Which `srcset` candidate a browser picks depends on the viewport and pixel density; Perfylactic checks the fallback.
 * **Embedded documents aren’t followed.** What `iframe`, `object`, and `embed` elements load—the documents themselves and what those reference—doesn’t show up.
 
@@ -339,6 +363,7 @@ src/
 
   cli/                 CLI internals
     options.js         Flags, config file, run settings
+    commands.js        Commands that address findings
     render.js          Everything that reaches the terminal
 ```
 
