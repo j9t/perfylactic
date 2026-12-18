@@ -52,8 +52,11 @@ export async function startServer(routes) {
 
 // Async rather than `spawnSync()`, so the server in the same process keeps responding
 export function run(args, { cwd } = {}) {
+  // `FORCE_COLOR`, which `node --test` sets in terminals, would override `NO_COLOR`
+  const env = { ...process.env, NO_COLOR: '1' };
+  delete env.FORCE_COLOR;
   return new Promise(resolve => {
-    const child = spawn(process.execPath, [scriptPath, ...args], { cwd, env: { ...process.env, NO_COLOR: '1' } });
+    const child = spawn(process.execPath, [scriptPath, ...args], { cwd, env });
     let stdout = '';
     let stderr = '';
     child.stdout.on('data', chunk => (stdout += chunk));
