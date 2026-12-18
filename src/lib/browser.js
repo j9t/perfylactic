@@ -1,5 +1,5 @@
 // Browser mode: loads the page in headless Chrome to learn what it actually
-// requests—including what scripts load, only the CSS images and fonts in use,
+// requests—including what scripts load, only the CSS fonts and images in use,
 // and the `srcset` candidates picked for the viewport
 
 import { inputError } from './errors.js';

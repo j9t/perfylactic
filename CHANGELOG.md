@@ -4,6 +4,16 @@ All notable changes to Perfylactic are documented in this file, which is (mostly
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-18
+
+### Added
+
+* Added `--commands` option to list commands that address findings (minification, font formats, image metadata)
+
+### Changed
+
+* Set first-party findings apart with a heading, like third-party ones
+
 ## [1.0.0] - 2026-12-18
 
 ### Added
