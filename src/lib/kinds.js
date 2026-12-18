@@ -1,7 +1,7 @@
 // What a resource is: judged by its content type, then by its URL’s
 // extension, then by how it was referenced
 
-export const TEXT_KINDS = new Set(['html', 'css', 'js', 'json', 'svg', 'xml', 'text']);
+const TEXT_KINDS = new Set(['html', 'css', 'js', 'json', 'svg', 'xml', 'text']);
 
 // Binary formats that still compress well over HTTP
 const COMPRESSIBLE_FORMATS = new Set(['bmp', 'eot', 'ico', 'otf', 'ttf']);
@@ -80,7 +80,7 @@ const EXTENSIONS = new Map([
 // Types servers send when they don’t know better, which shouldn’t outrank the extension
 const GENERIC_TYPES = new Set(['', 'application/octet-stream', 'binary/octet-stream', 'text/plain']);
 
-export function parseContentType(header = '') {
+function parseContentType(header = '') {
   const [type, ...params] = header.split(';');
   const charset = params.map(param => param.trim().match(/^charset\s*=\s*"?([^";]+)"?/i)).find(Boolean);
   return { mimeType: type.trim().toLowerCase(), charset: charset?.[1].toLowerCase() };
@@ -98,7 +98,7 @@ function fromType(mimeType) {
   return null;
 }
 
-export function extensionOf(url) {
+function extensionOf(url) {
   try {
     return new URL(url).pathname.match(/\.([a-z0-9]+)$/i)?.[1].toLowerCase() ?? '';
   } catch {

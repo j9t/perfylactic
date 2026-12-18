@@ -6,11 +6,12 @@ import { VIEWPORT_DEFAULT, observePage } from './lib/browser.js';
 import { ENCODINGS } from './lib/compress.js';
 import { discoverCSS } from './lib/discover-css.js';
 import { discoverHTML } from './lib/discover-html.js';
-import { discoverModuleImports, resolveSpecifier } from './lib/discover-js.js';
+import { discoverModuleImports, mergeImportMaps, resolveSpecifier } from './lib/discover-js.js';
+import { inputError } from './lib/errors.js';
 import { USER_AGENT, createClient } from './lib/fetch.js';
 import { classify, isCompressible, isText } from './lib/kinds.js';
 import { bestSize, measureBinary, measureText } from './lib/measure.js';
-import { isConditional } from './lib/references.js';
+import { VIA_FAVICON, isConditional } from './lib/references.js';
 import { defaultMinifiers, minifyText } from './lib/minify.js';
 import { POOL_MIN_SIZE, createPool } from './lib/pool.js';
 import { decodeText } from './lib/text.js';
@@ -19,7 +20,7 @@ import pkg from '../package.json' with { type: 'json' };
 
 export const SEVERITIES = ['error', 'warning', 'notice'];
 
-export const KIND_ORDER = ['html', 'css', 'js', 'json', 'svg', 'xml', 'text', 'font', 'image', 'media', 'other'];
+const KIND_ORDER = ['html', 'css', 'js', 'json', 'svg', 'xml', 'text', 'font', 'image', 'media', 'other'];
 
 export const DEFAULT_THRESHOLDS = {
   // Savings below either aren’t worth a finding
@@ -52,17 +53,20 @@ export const DEFAULT_OPTIONS = {
   viewport: VIEWPORT_DEFAULT,
 };
 
-// Marks a failure as caused by the input rather than by a bug
-function inputError(message) {
-  const err = new TypeError(message);
-  err.inputError = true;
-  return err;
-}
-
-export function resolveOptions(options = {}) {
+function resolveOptions(options = {}) {
   const settings = { ...DEFAULT_OPTIONS, ...options };
   settings.thresholds = { ...DEFAULT_THRESHOLDS, ...options.thresholds };
   settings.minifiers = { ...defaultMinifiers, ...options.minifiers };
+  settings.headers = Object.fromEntries(Object.entries(settings.headers).map(([name, value]) => [name.toLowerCase(), value]));
+
+  // Zero or negative concurrency would leave every request waiting forever
+  for (const name of ['concurrency', 'maxResources', 'maxBytes']) {
+    if (!Number.isInteger(settings[name]) || settings[name] < 1) throw inputError(`\`${name}\` needs a positive integer, not \`${settings[name]}\``);
+  }
+  if (!Number.isFinite(settings.timeout) || settings.timeout <= 0) throw inputError(`\`timeout\` needs a positive number, not \`${settings.timeout}\``);
+  for (const [name, value] of Object.entries(settings.thresholds)) {
+    if (typeof value !== 'number' || !(value >= 0)) throw inputError(`\`thresholds.${name}\` needs a number of at least 0, not \`${value}\``);
+  }
 
   const { width, height, deviceScaleFactor } = settings.viewport ?? {};
   if (![width, height, deviceScaleFactor].every(value => Number.isFinite(value) && value > 0)) {
@@ -90,6 +94,11 @@ export function resolveOptions(options = {}) {
   return settings;
 }
 
+// Checks may throw anything, `null` included
+function messageOf(err) {
+  return err instanceof Error ? err.message : String(err);
+}
+
 function sumBytes(resources, key) {
   return resources.reduce((total, resource) => total + (resource.bytes?.[key] ?? 0), 0);
 }
@@ -104,7 +113,7 @@ function tally(resources) {
 }
 
 function summarize(resources, skipped, findings) {
-  const fetched = resources.filter(resource => !resource.inline);
+  const fetched = resources.filter(resource => !resource.inline && !resource.sameAs);
   const measured = fetched.filter(resource => !resource.error);
   const kinds = {};
   for (const kind of KIND_ORDER) {
@@ -128,8 +137,12 @@ export async function analyze(url, options = {}) {
   const urlPage = resolveURL(url);
   if (!urlPage) throw inputError(`Not an HTTP(S) URL: ${url}`);
 
+  // Configured headers may carry credentials: first-party hosts only, and no downgrade to HTTP
+  const sendsHeaders = target => isFirstParty(target, urlPage, settings.firstPartyHosts)
+    && !(urlPage.startsWith('https:') && target.startsWith('http:'));
+
   const started = Date.now();
-  const client = createClient(settings);
+  const client = createClient({ ...settings, sendsHeaders });
   const resources = [];
   const byURL = new Map();
   const skipped = [];
@@ -232,9 +245,11 @@ export async function analyze(url, options = {}) {
     if (resource.kind === 'html' && isPage) {
       const found = discoverHTML(text);
       const baseDocument = resolveURL(found.base, base) ?? base;
-      if (found.importMap) importMap = { ...found.importMap, urlBase: baseDocument };
+      if (found.importMaps.length) importMap = mergeImportMaps(found.importMaps, baseDocument);
 
       for (const item of found.inline) addInline(resource, item);
+      // Browsers request it themselves, also in browser mode, where pages don’t report it
+      if (!found.icon) enqueue('/favicon.ico', base, resource.url, VIA_FAVICON, { hint: 'image' });
       if (!staticMode) return;
 
       for (const reference of found.references) {
@@ -264,6 +279,29 @@ export async function analyze(url, options = {}) {
       for (const specifier of discoverModuleImports(text)) {
         enqueue(resolveSpecifier(specifier, base, importMap), base, resource.url, 'import', { hint: 'js', module: true });
       }
+    }
+  }
+
+  // Requests that succeed at the same URL are one download, kept as the page,
+  // the reference to that URL, or else the first; the others stay only for
+  // their redirects. Failed requests stay as they are.
+  function mergeRedirects(page) {
+    const kept = new Map(page.error ? [] : [[page.urlFinal, page]]);
+    for (const resource of resources) {
+      if (resource.inline || resource.error || kept.has(resource.urlFinal)) continue;
+      const direct = byURL.get(resource.urlFinal);
+      kept.set(resource.urlFinal, direct?.urlFinal === resource.urlFinal && !direct.error ? direct : resource);
+    }
+    for (const resource of resources) {
+      const keeper = kept.get(resource.urlFinal);
+      if (resource.inline || resource.error || resource === keeper) continue;
+      keeper.referrers.push(...resource.referrers);
+      // Findings for the download count as first-party if any request for it does
+      keeper.firstParty ||= resource.firstParty;
+      for (const key of ['status', 'format', 'mimeType', 'httpVersion', 'encoding', 'headers', 'duration', 'bytes']) delete resource[key];
+      bodies.delete(resource);
+      texts.delete(resource);
+      resource.sameAs = keeper.url;
     }
   }
 
@@ -315,7 +353,7 @@ export async function analyze(url, options = {}) {
   try {
     if (settings.browser) {
       try {
-        observed = await observePage(urlPage, settings);
+        observed = await observePage(urlPage, { ...settings, sendsHeaders });
       } catch (err) {
         if (err.inputError) throw err;
         throw inputError(`Could not load ${urlPage} in the browser: ${err.message.split('\n')[0]}`);
@@ -336,6 +374,7 @@ export async function analyze(url, options = {}) {
 
     // Loading adds to `pending` while it runs
     for (let i = 0; i < pending.length; i++) await pending[i];
+    mergeRedirects(page);
 
     const findings = [];
     const checkErrors = [];
@@ -349,7 +388,7 @@ export async function analyze(url, options = {}) {
       body: resource => bodies.get(resource),
       text: resource => texts.get(resource),
       fetch: (target, fetchOptions) => client.get(target, fetchOptions),
-      isSignificant: (savings, whole) => savings >= settings.thresholds.minSavings && savings >= whole * settings.thresholds.minSavingsRatio,
+      isSignificant: (savings, whole) => savings > 0 && savings >= settings.thresholds.minSavings && savings >= whole * settings.thresholds.minSavingsRatio,
     };
 
     const record = (check, raw, resource) => {
@@ -363,7 +402,7 @@ export async function analyze(url, options = {}) {
           severity,
           url: item.url ?? target?.url ?? urlPage,
           ...(target?.label && { label: target.label }),
-          firstParty: target?.firstParty ?? item.firstParty ?? true,
+          firstParty: target?.firstParty ?? item.firstParty ?? (item.url ? isFirstParty(item.url, urlSite, settings.firstPartyHosts) : true),
           message: item.message,
           ...(item.savings > 0 && { savings: Math.round(item.savings) }),
           ...(item.details && { details: item.details }),
@@ -374,12 +413,20 @@ export async function analyze(url, options = {}) {
     for (const check of settings.checks) {
       try {
         if (check.resource) {
-          const results = await Promise.all(resources.map(resource => check.resource(resource, context)));
-          results.forEach((raw, index) => record(check, raw, resources[index]));
+          // Settled one by one, so failing on one resource doesn’t cost the findings for the others
+          const results = await Promise.allSettled(resources.map(async resource => check.resource(resource, context)));
+          results.forEach((result, index) => {
+            try {
+              if (result.status === 'rejected') throw result.reason;
+              record(check, result.value, resources[index]);
+            } catch (err) {
+              checkErrors.push({ check: check.id, url: resources[index].url, message: messageOf(err) });
+            }
+          });
         }
         if (check.page) record(check, await check.page(context));
       } catch (err) {
-        checkErrors.push({ check: check.id, message: err.message });
+        checkErrors.push({ check: check.id, message: messageOf(err) });
       }
     }
 
@@ -395,6 +442,7 @@ export async function analyze(url, options = {}) {
       referenceEncoding: ref,
       mode: settings.browser ? 'browser' : 'static',
       ...(settings.browser && { viewport: settings.viewport }),
+      thresholds: settings.thresholds,
       summary: summarize(resources, skipped, findings),
       findings,
       resources,

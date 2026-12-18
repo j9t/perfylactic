@@ -8,7 +8,7 @@ import { minify as minifyJS } from 'terser';
 
 // HTML Minifier’s `comprehensive` preset is standard-conformant; it minifies
 // inline CSS, JS, JSON, and SVG along with the markup
-export const HTML_MINIFIER_OPTIONS = getPreset('comprehensive');
+const HTML_MINIFIER_OPTIONS = getPreset('comprehensive');
 
 // Lightning CSS recovers from invalid CSS by dropping what browsers ignore anyway
 export const defaultMinifiers = {

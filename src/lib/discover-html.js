@@ -1,10 +1,12 @@
 // References and inline code in HTML: what a browser fetches for the page
 // without running scripts, plus the CSS, JS, JSON, and SVG written into it;
 // of responsive images, only the candidate a browser falls back to is
-// fetched—the first `source` of a `picture`, or the `img`’s `src`—while the
-// others are returned as alternatives
+// fetched—the first `source` of a `picture`, the `img`’s `src`, or a
+// preload’s `href`—while the others are returned as alternatives, as are
+// classic scripts only legacy browsers run (`nomodule`)
 
 import { Parser } from 'htmlparser2';
+import { isValidImportMap } from './discover-js.js';
 import { parseSrcset } from './urls.js';
 
 const JS_TYPES = new Set(['', 'text/javascript', 'application/javascript', 'application/ecmascript', 'text/ecmascript', 'module']);
@@ -24,12 +26,13 @@ export function discoverHTML(html) {
   const inline = [];
   const styleAttributes = [];
   let base = null;
-  let importMap = null;
+  const importMaps = [];
   let templateDepth = 0;
   let svgDepth = 0;
   let svgStart = 0;
   let raw = null;
   let picture = null;
+  let icon = false;
 
   const add = (url, hint, via, extra) => {
     if (!templateDepth && url) references.push({ url, hint, via, ...extra });
@@ -65,10 +68,15 @@ export function discoverHTML(html) {
           else if (rels.includes('modulepreload')) add(attributes.href, 'js', 'link[rel=modulepreload]', { module: true });
           else if (rels.includes('preload')) {
             const as = (attributes.as ?? '').toLowerCase();
-            if (attributes.imagesrcset) parseSrcset(attributes.imagesrcset).forEach(url => add(url, 'image', 'link[rel=preload]'));
-            else add(attributes.href, PRELOAD_HINTS[as], 'link[rel=preload]');
-          } else if (rels.some(rel => ICON_RELS.includes(rel))) add(attributes.href, 'image', `link[rel=${attributes.rel.toLowerCase()}]`);
-          else if (rels.includes('manifest')) add(attributes.href, 'json', 'link[rel=manifest]');
+            // Like an `img`: `href` is the fallback, `imagesrcset` holds the candidates
+            if (attributes.imagesrcset) {
+              const found = attributes.href ? addCandidates([attributes.href], 'link[rel=preload]', false) : false;
+              addCandidates(parseSrcset(attributes.imagesrcset), 'link[rel=preload]', found);
+            } else add(attributes.href, PRELOAD_HINTS[as], 'link[rel=preload]');
+          } else if (rels.some(rel => ICON_RELS.includes(rel))) {
+            if (rels.includes('icon')) icon = true;
+            add(attributes.href, 'image', `link[rel=${attributes.rel.toLowerCase()}]`);
+          } else if (rels.includes('manifest')) add(attributes.href, 'json', 'link[rel=manifest]');
           break;
         case 'script':
           raw = { name, attributes, start: parser.endIndex + 1, text: '' };
@@ -126,14 +134,16 @@ export function discoverHTML(html) {
       if (name === 'style') {
         inline.push({ kind: 'css', label: '<style>', line, text });
       } else if (attributes.src != null) {
-        add(attributes.src, 'js', 'script[src]', type === 'module' ? { module: true } : undefined);
+        const extra = type === 'module' ? { module: true } : attributes.nomodule != null ? { alternative: 'nomodule script' } : undefined;
+        add(attributes.src, 'js', 'script[src]', extra);
       } else if (JS_TYPES.has(type)) {
         inline.push({ kind: 'js', label: type === 'module' ? '<script type=module>' : '<script>', line, text, module: type === 'module' });
       } else if (JSON_TYPES.has(type)) {
         inline.push({ kind: 'json', label: `<script type=${type}>`, line, text });
-        if (type === 'importmap' && !importMap) {
+        if (type === 'importmap') {
           try {
-            importMap = JSON.parse(text);
+            const parsed = JSON.parse(text);
+            if (isValidImportMap(parsed)) importMaps.push(parsed);
           } catch {
             // Browsers ignore an invalid import map, too
           }
@@ -154,5 +164,5 @@ export function discoverHTML(html) {
     });
   }
 
-  return { references, inline, base, importMap };
+  return { references, inline, base, importMaps, icon };
 }

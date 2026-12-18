@@ -12,7 +12,8 @@ describe('CLI', () => {
     server = await startServer({
       '/': { body: '<!DOCTYPE html><title>Test</title><link rel=stylesheet href=/a.css>', type: 'text/html', encoding: 'br' },
       '/a.css': { body: cssVerbose(), type: 'text/css', headers: { 'cache-control': 'max-age=3600' } },
-      '/clean': { body: '<!DOCTYPE html><title>Clean</title>', type: 'text/html' },
+      '/clean': { body: '<!DOCTYPE html><title>Clean</title><link rel=icon href="data:,">', type: 'text/html' },
+      '/down': { body: 'Unavailable', type: 'text/plain', status: 503 },
     });
   });
 
@@ -42,14 +43,19 @@ describe('CLI', () => {
     assert.match((await run(['--fail-on', 'never', server.origin])).stderr, /`--fail-on` takes/);
     assert.match((await run(['--encoding', 'lzma', server.origin])).stderr, /`--encoding` takes/);
     assert.match((await run(['--timeout=0', server.origin])).stderr, /`--timeout` needs a number/);
+    assert.match((await run(['--concurrency=1.5', server.origin])).stderr, /`--concurrency` needs an integer/);
     assert.match((await run(['--header', 'nocolon', server.origin])).stderr, /`--header` needs/);
     assert.match((await run(['--viewport', 'wide', server.origin])).stderr, /`--viewport` needs/);
     assert.match((await run(['--only', 'nope', server.origin])).stderr, /Unknown check `nope`/);
+    assert.match((await run(['--min-savings', '1kB', server.origin])).stderr, /`--min-savings` takes bytes, a percentage, or both/);
+    assert.match((await run(['--min-savings', '150%', server.origin])).stderr, /`--min-savings` takes/);
   });
 
   test('Reports findings grouped by resource, and exits 1 on errors', async () => {
     const { stdout, status } = await run([`${server.origin}/`]);
     assert.ok(stdout.includes('/a.css (CSS)'));
+    // One group after the other, the indented findings setting them apart
+    assert.match(stdout, /\n {2}\S.*\n\/(a\.css|favicon\.ico) \(/);
     assert.match(stdout, /error\s+compression\s+Served uncompressed \(.+\); compressing with Brotli would save .+ \(.+%\)\n/);
     assert.match(stdout, /Summary: 1 error/);
     assert.strictEqual(status, 1);
@@ -59,6 +65,25 @@ describe('CLI', () => {
     assert.strictEqual((await run([`${server.origin}/`, '--fail-on', 'none'])).status, 0);
     assert.strictEqual((await run([`${server.origin}/clean`])).status, 0);
     assert.strictEqual((await run([`${server.origin}/clean`, '--fail-on', 'notice'])).status, 0);
+  });
+
+  test('Exits 1 on a page that responds with an error status, whatever the `--fail-on` severity', async () => {
+    const { stdout, status } = await run([`${server.origin}/down`, '--fail-on', 'none']);
+    assert.match(stdout, /Could not analyze the page: HTTP 503/);
+    assert.strictEqual(status, 1);
+  });
+
+  test('Takes bytes, a percentage, or both for `--min-savings`', async () => {
+    const thresholds = async value => JSON.parse((await run([`${server.origin}/clean`, '--json', '--min-savings', value])).stdout).thresholds;
+    const both = await thresholds('512,1%');
+    assert.deepStrictEqual([both.minSavings, both.minSavingsRatio], [512, 0.01]);
+    const ratioOnly = await thresholds('5%');
+    assert.deepStrictEqual([ratioOnly.minSavings, ratioOnly.minSavingsRatio], [1024, 0.05]);
+  });
+
+  test('Names the thresholds when savings remain without findings', async () => {
+    const { stdout } = await run([`${server.origin}/clean`]);
+    assert.match(stdout, /Summary: no findings above 1 kB and 2% savings \(adjust with `--min-savings`\), potential savings of /);
   });
 
   test('Prints JSON, as an array for more than one URL', async () => {

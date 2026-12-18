@@ -8,10 +8,10 @@ import zlib from 'node:zlib';
 import { promisify } from 'node:util';
 import pkg from '../../package.json' with { type: 'json' };
 
-export const USER_AGENT = `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36 Perfylactic/${pkg.version}`;
+export const USER_AGENT = `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36 Perfylactic/${pkg.version}`;
 
 // What a current browser sends, so servers negotiate as they would for visitors
-export const ACCEPT_ENCODING = 'gzip, deflate, br, zstd';
+const ACCEPT_ENCODING = 'gzip, deflate, br, zstd';
 
 const ACCEPT = {
   html: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -41,7 +41,7 @@ async function decodeDeflate(buffer, options) {
 }
 
 // Applies `Content-Encoding` codings in reverse, as listed
-export async function decodeBody(buffer, encoding, maxBytes) {
+async function decodeBody(buffer, encoding, maxBytes) {
   const codings = encoding.split(',').map(coding => coding.trim().toLowerCase()).filter(coding => coding && coding !== 'identity');
   let body = buffer;
   for (const coding of codings.reverse()) {
@@ -81,7 +81,7 @@ function request(url, { agents, headers, timeout, maxBytes }) {
 }
 
 // One client per run, so connections get reused across requests to a host
-export function createClient({ headers = {}, userAgent = USER_AGENT, timeout = 30000, maxBytes = 32 * 1024 * 1024, maxRedirects = 10, concurrency = 8 } = {}) {
+export function createClient({ headers = {}, sendsHeaders = () => false, userAgent = USER_AGENT, timeout = 30000, maxBytes = 32 * 1024 * 1024, maxRedirects = 10, concurrency = 8 } = {}) {
   const agents = {
     'http:': new http.Agent({ keepAlive: true, maxSockets: 6 }),
     'https:': new https.Agent({ keepAlive: true, maxSockets: 6 }),
@@ -110,11 +110,12 @@ export function createClient({ headers = {}, userAgent = USER_AGENT, timeout = 3
 
       try {
         for (;;) {
+          // Checked on every hop, so a redirect can’t carry them elsewhere
           const requestHeaders = {
             accept: ACCEPT[hint] ?? '*/*',
             'accept-encoding': ACCEPT_ENCODING,
             'user-agent': userAgent,
-            ...Object.fromEntries(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value])),
+            ...(sendsHeaders(current) && headers),
           };
           const { res, wire } = await request(current, { agents, headers: requestHeaders, timeout, maxBytes });
 

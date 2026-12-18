@@ -12,7 +12,7 @@ import { defaultMinifiers, minifyText } from './minify.js';
 export const POOL_MIN_SIZE = 32 * 1024;
 
 // `PERFYLACTIC_WORKERS` overrides the size; `0` or `1` minify on the main thread
-export function poolSize() {
+function poolSize() {
   const requested = Number.parseInt(process.env.PERFYLACTIC_WORKERS ?? '', 10);
   if (Number.isInteger(requested) && requested >= 0) return requested > 1 ? requested : 0;
   return Math.min(Math.max(availableParallelism() - 1, 0), 8);
@@ -45,9 +45,10 @@ export function createPool(size = poolSize()) {
       job.resolve(result);
       dispatch();
     });
-    // A worker that dies takes its jobs with it; those fall back to the main thread
+    // A worker that dies fails its jobs, which then count as not minifiable
     worker.on('error', err => {
       workers.splice(workers.indexOf(worker), 1);
+      if (idle.includes(worker)) idle.splice(idle.indexOf(worker), 1);
       for (const [id, job] of jobs) {
         if (job.worker !== worker) continue;
         jobs.delete(id);

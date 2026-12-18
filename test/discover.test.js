@@ -2,7 +2,7 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert';
 import { discoverCSS } from '../src/lib/discover-css.js';
 import { discoverHTML } from '../src/lib/discover-html.js';
-import { discoverModuleImports, resolveSpecifier } from '../src/lib/discover-js.js';
+import { discoverModuleImports, mergeImportMaps, resolveSpecifier } from '../src/lib/discover-js.js';
 import { parseSrcset } from '../src/lib/urls.js';
 
 const urls = references => references.map(reference => reference.url);
@@ -34,6 +34,20 @@ describe('`discoverHTML()`', () => {
     assert.ok(references.find(reference => reference.url === 'mod.js').module);
   });
 
+  test('Marks classic scripts for legacy browsers (`nomodule`) as alternatives', () => {
+    const { references } = discoverHTML('<script nomodule src=legacy.js></script><script type=module nomodule src=mod.js></script>');
+    assert.deepStrictEqual(references.map(({ url, alternative }) => [url, alternative]), [
+      ['legacy.js', 'nomodule script'],
+      ['mod.js', undefined],
+    ]);
+  });
+
+  test('Tells whether the page names an icon', () => {
+    assert.strictEqual(discoverHTML('<link rel="shortcut icon" href=favicon.png>').icon, true);
+    assert.strictEqual(discoverHTML('<link rel=icon href="data:,">').icon, true);
+    assert.strictEqual(discoverHTML('<link rel=apple-touch-icon href=touch.png><template><link rel=icon href=x.png></template>').icon, false);
+  });
+
   test('Returns the first `base` element’s URL', () => {
     assert.strictEqual(discoverHTML('<base href="/static/"><base href="/other/">').base, '/static/');
   });
@@ -50,6 +64,20 @@ describe('`discoverHTML()`', () => {
       ['small.jpg', false],
       ['medium.jpg', true],
       ['large.jpg', true],
+    ]);
+  });
+
+  test('Fetches the fallback of a responsive image preload, marking candidates as alternatives', () => {
+    const withHref = discoverHTML('<link rel=preload as=image href=fallback.jpg imagesrcset="one.jpg 1x, two.jpg 2x">');
+    assert.deepStrictEqual(withHref.references.map(({ url, alternative }) => [url, Boolean(alternative)]), [
+      ['fallback.jpg', false],
+      ['one.jpg', true],
+      ['two.jpg', true],
+    ]);
+    const withoutHref = discoverHTML('<link rel=preload as=image imagesrcset="one.jpg 1x, two.jpg 2x">');
+    assert.deepStrictEqual(withoutHref.references.map(({ url, alternative }) => [url, Boolean(alternative)]), [
+      ['one.jpg', false],
+      ['two.jpg', true],
     ]);
   });
 
@@ -85,9 +113,15 @@ describe('`discoverHTML()`', () => {
     assert.strictEqual(inline[0].label, 'style attributes (2)');
   });
 
-  test('Reads the import map', () => {
-    const { importMap } = discoverHTML('<script type=importmap>{"imports":{"lib":"/lib/index.js"}}</script>');
-    assert.deepStrictEqual(importMap, { imports: { lib: '/lib/index.js' } });
+  test('Reads every valid import map, in order', () => {
+    const { importMaps } = discoverHTML('<script type=importmap>{"imports":{"app":"/app.js"}}</script><script type=importmap>[]</script><script type=importmap>{"imports":{"lib":"/lib.js"}}</script>');
+    assert.deepStrictEqual(importMaps, [{ imports: { app: '/app.js' } }, { imports: { lib: '/lib.js' } }]);
+  });
+
+  test('Ignores an import map that isn’t a JSON object, or whose `imports` or `scopes` aren’t', () => {
+    for (const text of ['["lib"]', '"lib"', 'null', '{lib}', '{"imports":[]}', '{"scopes":"x"}', '{"imports":{"a":"/a.js"},"scopes":{"/x/":"nope"}}']) {
+      assert.deepStrictEqual(discoverHTML(`<script type=importmap>${text}</script>`).importMaps, [], text);
+    }
   });
 });
 
@@ -149,6 +183,65 @@ describe('`resolveSpecifier()`', () => {
 
   test('Returns `null` for bare specifiers without a mapping', () => {
     assert.strictEqual(resolveSpecifier('unknown', 'https://example.com/', importMap), null);
+  });
+
+  test('Remaps URL-like specifiers', () => {
+    const map = { imports: { '/js/a.js': '/js/a.v2.js' }, urlBase: 'https://example.com/' };
+    assert.strictEqual(resolveSpecifier('./a.js', 'https://example.com/js/main.js', map), 'https://example.com/js/a.v2.js');
+  });
+
+  test('Applies the most specific matching scope, then falls back', () => {
+    const map = {
+      imports: { lib: '/vendor/lib.js', other: '/vendor/other.js' },
+      scopes: { '/legacy/': { lib: '/vendor/lib-v1.js' }, '/legacy/old/': { lib: '/vendor/lib-v0.js' } },
+      urlBase: 'https://example.com/',
+    };
+    assert.strictEqual(resolveSpecifier('lib', 'https://example.com/legacy/a.js', map), 'https://example.com/vendor/lib-v1.js');
+    assert.strictEqual(resolveSpecifier('lib', 'https://example.com/legacy/old/a.js', map), 'https://example.com/vendor/lib-v0.js');
+    assert.strictEqual(resolveSpecifier('other', 'https://example.com/legacy/a.js', map), 'https://example.com/vendor/other.js');
+    assert.strictEqual(resolveSpecifier('lib', 'https://example.com/js/main.js', map), 'https://example.com/vendor/lib.js');
+  });
+
+  test('Merges import maps, keeping the first rule for a specifier', () => {
+    const urlBase = 'https://example.com/';
+    const merged = mergeImportMaps([
+      { imports: { app: '/app.js', './a.js': '/a-v1.js' }, scopes: { '/legacy/': { lib: '/lib-v1.js' } } },
+      { imports: { app: '/app-v2.js', '/a.js': '/a-v2.js', lib: '/lib.js' }, scopes: { 'legacy/': { lib: '/lib-v2.js', util: '/util-v1.js' } } },
+    ], urlBase);
+    const resolve = (specifier, referrer = urlBase) => resolveSpecifier(specifier, referrer, merged);
+    assert.strictEqual(resolve('app'), 'https://example.com/app.js');
+    assert.strictEqual(resolve('./a.js'), 'https://example.com/a-v1.js');
+    assert.strictEqual(resolve('lib'), 'https://example.com/lib.js');
+    assert.strictEqual(resolve('lib', 'https://example.com/legacy/x.js'), 'https://example.com/lib-v1.js');
+    assert.strictEqual(resolve('util', 'https://example.com/legacy/x.js'), 'https://example.com/util-v1.js');
+  });
+
+  test('Lets a later scope replace an earlier one for the same URL', () => {
+    const map = { scopes: { '/legacy/': { lib: '/v1.js' }, 'legacy/': { lib: '/v2.js' } }, urlBase: 'https://example.com/' };
+    assert.strictEqual(resolveSpecifier('lib', 'https://example.com/legacy/a.js', map), 'https://example.com/v2.js');
+  });
+
+  test('Matches prefixes only for bare specifiers and special URLs', () => {
+    const map = { imports: { 'data:text/': '/prefix/', 'data:text/javascript,1': '/one.js', 'https://cdn.example/': '/cdn/' }, urlBase: 'https://example.com/' };
+    assert.strictEqual(resolveSpecifier('data:text/javascript,2', 'https://example.com/', map), 'data:text/javascript,2');
+    assert.strictEqual(resolveSpecifier('data:text/javascript,1', 'https://example.com/', map), 'https://example.com/one.js');
+    assert.strictEqual(resolveSpecifier('https://cdn.example/x.js', 'https://example.com/', map), 'https://example.com/cdn/x.js');
+  });
+
+  test('Returns `null` for invalid or blocked mappings, without throwing', () => {
+    const urlBase = 'https://example.com/';
+    assert.strictEqual(resolveSpecifier('lib', urlBase, { imports: { lib: null }, urlBase }), null);
+    assert.strictEqual(resolveSpecifier('lib', urlBase, { imports: { lib: 42 }, urlBase }), null);
+    assert.strictEqual(resolveSpecifier('lib', urlBase, { imports: { lib: 'bare-target' }, urlBase }), null);
+    assert.strictEqual(resolveSpecifier('pkg/a.js', urlBase, { imports: { 'pkg/': '/vendor/pkg' }, urlBase }), null);
+    assert.strictEqual(resolveSpecifier('pkg/../../x.js', urlBase, { imports: { 'pkg/': '/vendor/pkg/' }, urlBase }), null);
+    for (const map of [{ imports: 'lib' }, { imports: [] }, { scopes: { '/': null } }, null, 'map']) {
+      assert.strictEqual(resolveSpecifier('lib', urlBase, map && { ...map, urlBase }), null, JSON.stringify(map));
+    }
+    // An invalid scope invalidates the whole map, its valid `imports` included
+    assert.strictEqual(resolveSpecifier('lib', urlBase, { imports: { lib: '/lib.js' }, scopes: { '/x/': 'nope' }, urlBase }), null);
+    // A blocked mapping doesn’t fall back to a less specific one
+    assert.strictEqual(resolveSpecifier('lib', 'https://example.com/a/b.js', { imports: { lib: '/lib.js' }, scopes: { '/a/': { lib: null } }, urlBase }), null);
   });
 });
 

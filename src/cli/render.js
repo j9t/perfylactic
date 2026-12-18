@@ -37,8 +37,6 @@ const KIND_NAMES = {
 
 const SEVERITY_STYLES = { error: 'red', warning: 'yellow', notice: 'cyan' };
 
-const SEVERITY_NOUNS = { error: 'error', warning: 'warning', notice: 'notice' };
-
 function table(rows, { alignRight = [] } = {}) {
   const widths = rows[0].map((_, column) => Math.max(...rows.map(row => row[column].length)));
   return rows.map(row => row
@@ -64,12 +62,22 @@ function renderSummaryTable(summary) {
   return lines;
 }
 
-function findingCounts(findings) {
+// Savings can remain without findings, as each finding has to clear both minimums
+function noFindings({ summary, thresholds }) {
+  const minimums = [
+    thresholds.minSavings && formatBytes(thresholds.minSavings, { trim: true }),
+    thresholds.minSavingsRatio && `${+(thresholds.minSavingsRatio * 100).toFixed(2)}%`,
+  ].filter(Boolean);
+  if (!summary.potential || !minimums.length) return 'no findings';
+  return `no findings above ${minimums.join(' and ')} savings (adjust with \`--min-savings\`)`;
+}
+
+function findingCounts(findings, report) {
   const counts = SEVERITIES
     .map(severity => [severity, findings.filter(finding => finding.severity === severity).length])
     .filter(([, count]) => count);
-  if (!counts.length) return 'no findings';
-  return counts.map(([severity, count]) => styleText(SEVERITY_STYLES[severity], plural(count, SEVERITY_NOUNS[severity]))).join(', ');
+  if (!counts.length) return report ? noFindings(report) : 'no findings';
+  return counts.map(([severity, count]) => styleText(SEVERITY_STYLES[severity], plural(count, severity))).join(', ');
 }
 
 function groupFindings(findings) {
@@ -97,8 +105,8 @@ function renderGroups(groups, report, log) {
       const severity = styleText(SEVERITY_STYLES[finding.severity], finding.severity.padEnd(width));
       log(`  ${severity}  ${styleText('dim', finding.check.padEnd(widthCheck))}  ${finding.message}`);
     }
-    log('');
   }
+  log('');
 }
 
 function renderResources(report, log) {
@@ -109,7 +117,7 @@ function renderResources(report, log) {
       KIND_LABELS[resource.kind] ?? resource.kind,
       bytes ? formatBytes(bytes.transfer) : '–',
       bytes ? formatBytes(bytes.decoded) : '–',
-      resource.error ? 'failed' : resource.encoding ?? 'none',
+      resource.sameAs ? 'redirect' : resource.error ? 'failed' : resource.encoding ?? 'none',
       bytes?.potential ? formatBytes(bytes.potential) : '–',
       displayURL(resource.url, report.urlFinal),
     ]);
@@ -176,10 +184,10 @@ export function renderReport(report, { resources = false, quiet = false } = {}, 
     }
   }
 
-  for (const { check, message } of report.checkErrors ?? []) {
-    log(styleText('yellow', `Check \`${check}\` failed: ${message}`));
+  for (const { check, url, message } of report.checkErrors ?? []) {
+    log(styleText('yellow', `Check \`${check}\` failed${url ? ` on ${displayURL(url, report.urlFinal)}` : ''}: ${message}`));
   }
 
   const potential = summary.potential ? `, potential savings of ${formatBytes(summary.potential)} (${formatPercent(summary.potential, summary.transfer)} of ${formatBytes(summary.transfer)})` : '';
-  log(`${styleText('bold', 'Summary:')} ${findingCounts(firstParty)}${others.length ? ` (plus ${findingCounts(others)} for third-party resources)` : ''}${potential}`);
+  log(`${styleText('bold', 'Summary:')} ${findingCounts(firstParty, report)}${others.length ? ` (plus ${findingCounts(others)} for third-party resources)` : ''}${potential}`);
 }

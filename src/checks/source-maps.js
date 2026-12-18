@@ -2,7 +2,7 @@
 // only loaded by developer tools (but expose the original source)
 
 import { formatBytes } from '../lib/format.js';
-import { resolveURL } from '../lib/urls.js';
+import { isFirstParty, resolveURL } from '../lib/urls.js';
 
 const RE_SOURCE_MAP = /[#@]\s*sourceMappingURL\s*=\s*([^\s*'"]+)/g;
 
@@ -13,20 +13,24 @@ export default {
     if (resource.error || !['css', 'js'].includes(resource.kind)) return;
     const text = context.text(resource) ?? '';
     const comment = [...text.matchAll(RE_SOURCE_MAP)].pop();
-    const reference = resource.headers?.sourcemap ?? resource.headers?.['x-sourcemap'] ?? comment?.[1];
+    const header = ['sourcemap', 'x-sourcemap'].find(name => resource.headers?.[name]);
+    const reference = header ? resource.headers[header] : comment?.[1];
     if (!reference) return;
 
     if (/^data:/i.test(reference)) {
-      const size = Buffer.byteLength(comment[0]);
+      const size = Buffer.byteLength(header ? reference : comment[0]);
+      const where = header ? ` in the \`${header === 'sourcemap' ? 'SourceMap' : 'X-SourceMap'}\` header` : '';
       return {
         severity: 'warning',
-        message: `Embeds its source map (${formatBytes(size)} raw), which every visitor downloads; reference a separate file instead`,
+        message: `Embeds its source map${where} (${formatBytes(size)} raw), which every visitor downloads; reference a separate file instead`,
         savings: resource.inline ? 0 : size,
       };
     }
 
-    const url = resolveURL(reference, resource.urlFinal ?? resource.url);
-    if (!url) return;
+    const { options, page } = context;
+    // Inline code takes the page’s URL after redirects
+    const url = resolveURL(reference, resource.inline ? page.urlFinal : resource.urlFinal);
+    if (!url || (!options.thirdParty && !isFirstParty(url, page.urlFinal, options.firstPartyHosts))) return;
     const result = await context.fetch(url);
     if (result.error || result.status >= 400) {
       return {

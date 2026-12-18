@@ -44,6 +44,8 @@ export interface Resource {
   label?: string;
   bytes?: ResourceBytes;
   error?: string;
+  /** The resource kept for the same URL after redirects, which carries the figures; only `requests` reports on this one */
+  sameAs?: string;
 }
 
 export interface SkippedResource {
@@ -97,11 +99,12 @@ export interface Report {
   referenceEncoding: Encoding;
   mode: 'static' | 'browser';
   viewport?: Viewport;
+  thresholds: Thresholds;
   summary: Summary;
   findings: Finding[];
   resources: Resource[];
   skipped: SkippedResource[];
-  checkErrors?: { check: string; message: string }[];
+  checkErrors?: { check: string; url?: string; message: string }[];
 }
 
 export interface FetchResult {

@@ -87,6 +87,79 @@ describe('Browser mode', { skip: reasonSkip }, () => {
     assert.strictEqual(resource.bytes.minifyError, undefined);
   });
 
+  test('Sends configured headers only to first-party hosts, also on redirects', async () => {
+    const routes = {};
+    const serverHeaders = await startServer(routes);
+    Object.assign(routes, {
+      '/': { type: 'text/html', body: `<img src=/own.png alt=""><img src=${serverHeaders.originOther}/other.png alt=""><img src=/bounce.png alt=""><img src=/same.png alt="">` },
+      '/own.png': image,
+      '/other.png': image,
+      '/bounce.png': { status: 302, headers: { location: `${serverHeaders.originOther}/landed.png` } },
+      '/landed.png': image,
+      '/same.png': { status: 302, headers: { location: '/same-target.png' } },
+      '/same-target.png': image,
+    });
+    try {
+      await analyze(`${serverHeaders.origin}/`, { browser: true, headers: { Authorization: 'Bearer secret' } });
+      // The browser’s own requests, not Perfylactic’s fetching after it
+      const sent = serverHeaders.requests.filter(request => request.headers['sec-ch-ua']);
+      const own = sent.filter(request => request.host === '127.0.0.1');
+      const other = sent.filter(request => request.host === 'localhost');
+      assert.ok(own.some(request => request.path === '/same-target.png'));
+      assert.ok(own.every(request => request.headers.authorization === 'Bearer secret'));
+      assert.deepStrictEqual(other.map(request => request.path).sort(), ['/landed.png', '/other.png']);
+      assert.ok(other.every(request => !request.headers.authorization));
+    } finally {
+      await serverHeaders.close();
+    }
+  });
+
+  test('Sends configured headers within cross-site frames of approved hosts', async () => {
+    const routes = {};
+    const serverFrames = await startServer(routes);
+    Object.assign(routes, {
+      '/': { type: 'text/html', body: `<iframe src=${serverFrames.originOther}/frame></iframe>` },
+      '/frame': { type: 'text/html', body: '<link rel=stylesheet href=/frame.css><img src=/frame.png alt="">' },
+      '/frame.css': { type: 'text/css', body: 'a { color: red }' },
+      '/frame.png': image,
+    });
+    try {
+      await analyze(`${serverFrames.origin}/`, { browser: true, headers: { Authorization: 'Bearer secret' }, firstPartyHosts: ['localhost'] });
+      const sent = serverFrames.requests.filter(request => request.headers['sec-ch-ua'] && request.host === 'localhost');
+      assert.deepStrictEqual(sent.map(request => request.path).sort(), ['/frame', '/frame.css', '/frame.png']);
+      assert.ok(sent.every(request => request.headers.authorization === 'Bearer secret'));
+    } finally {
+      await serverFrames.close();
+    }
+  });
+
+  test('Sends configured headers within sibling frames nested in a cross-site frame', async () => {
+    const routes = {};
+    const serverFrames = await startServer(routes);
+    Object.assign(routes, {
+      '/': { type: 'text/html', body: `<iframe src=${serverFrames.originOther}/outer></iframe>` },
+      '/outer': { type: 'text/html', body: `<iframe src=${serverFrames.origin}/inner-a></iframe><iframe src=${serverFrames.origin}/inner-b></iframe>` },
+      '/inner-a': { type: 'text/html', body: '<img src=/inner-a.png alt="">' },
+      '/inner-b': { type: 'text/html', body: '<img src=/inner-b.png alt="">' },
+      '/inner-a.png': image,
+      '/inner-b.png': image,
+    });
+    try {
+      await analyze(`${serverFrames.origin}/`, { browser: true, headers: { Authorization: 'Bearer secret' }, firstPartyHosts: ['localhost'], timeout: 10000 });
+      const sent = serverFrames.requests.filter(request => request.headers['sec-ch-ua'] && request.path.startsWith('/inner'));
+      assert.deepStrictEqual(sent.map(request => request.path).sort(), ['/inner-a', '/inner-a.png', '/inner-b', '/inner-b.png']);
+      assert.ok(sent.every(request => request.headers.authorization === 'Bearer secret'));
+    } finally {
+      await serverFrames.close();
+    }
+  });
+
+  test('Fails on headers Chrome refuses to send, rather than stalling', async () => {
+    const started = Date.now();
+    await assert.rejects(analyze(`${server.origin}/`, { browser: true, headers: { Host: 'example.net' } }), /Chrome refused to send the `host` header/);
+    assert.ok(Date.now() - started < 10000);
+  });
+
   test('Is turned on by `--viewport` on the command line', async () => {
     const { stdout } = await run([`${server.origin}/`, '--viewport', '412x823@1.75', '--fail-on', 'none']);
     assert.match(stdout, /loaded in a browser at 412×823 \(1\.75x\)/);
