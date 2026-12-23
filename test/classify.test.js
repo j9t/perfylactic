@@ -33,7 +33,7 @@ describe('`isVersioned()`', () => {
     }
   });
 
-  test('Doesn’t mistake dates, sizes, and words for hashes', () => {
+  test('Does not mistake dates, sizes, and words for hashes', () => {
     for (const name of ['photo-20241109-sketch.jpg', 'home-blue_480.png', 'card_720.png', 'my-component.js', 'logo.svg']) {
       assert.ok(!isVersioned(`https://example.com/${name}`), name);
     }
